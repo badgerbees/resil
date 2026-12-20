@@ -1,0 +1,6 @@
+**
+!docker/
+!docker/Dockerfile
+!requirements.txt
+!scripts/
+!scripts/smoke_test.sh
