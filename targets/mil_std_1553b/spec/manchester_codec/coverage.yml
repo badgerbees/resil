@@ -1,0 +1,7 @@
+{
+  "minimum_line_pct": 90,
+  "minimum_branch_pct": 80,
+  "required_bins": ["reset_idle", "tx_one", "tx_zero", "reset_during_tx", "rx_one", "rx_zero", "rx_invalid", "seeded_tx"],
+  "qor_lut_budget": 128,
+  "qor_ff_budget": 64
+}
