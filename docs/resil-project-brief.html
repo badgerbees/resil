@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ReSil (Trace2Gate) — Technical Architecture &amp; Implementation Plan</title>
+  <style>
+    @page { size: 210mm 297mm; margin: 0; }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    html { background-color: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+        html { background-color: #1f1f1f; }
+    }
+    body {
+        padding: 24px 0;
+        margin: 0 auto;
+        max-width: 1160px !important;
+        border: none !important;
+        background: transparent !important;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        color: #1e293b;
+        font-size: 10.5pt;
+        line-height: 1.48;
+    }
+    .page {
+        width: 210mm;
+        height: 297mm;
+        margin: 0 auto 12px auto;
+        padding: 18mm 18mm 12mm 18mm;
+        background-color: #ffffff;
+        border: 1px solid rgba(0, 0, 0, 0.12);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        position: relative;
+        overflow: hidden;
+    }
+    @media screen and (max-width: 600px) {
+        body { padding: 16px 0; }
+        .page { width: 100%; margin: 0 auto 8px auto; border: none; padding: 12px 20px; }
+    }
+    .page-content {
+        flex: 1 1 0;
+        min-height: 0;
+        overflow: hidden;
+    }
+    .page-content > * + * {
+        margin-top: 20px;
+    }
+    .page-content > :is(h1, h2, h3, h4) + * {
+        margin-top: 8px;
+    }
+    .page-footer {
+        flex-shrink: 0;
+        margin-top: auto;
+        padding-top: 4mm;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 8.5pt;
+        color: #64748b;
+        border-top: 1px solid #e2e8f0;
+    }
+    @media print {
+        *, *::before, *::after {
+            box-shadow: none !important;
+            text-shadow: none !important;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+        body { padding: 0; background: none; }
+        .page {
+            margin: 0;
+            border: none;
+            break-after: page;
+            page-break-after: always;
+        }
+        .page:last-child { break-after: auto; page-break-after: auto; }
+    }
+    /* Document Typography & Design */
+    .masthead {
+        border-bottom: 2.5px solid #0f172a;
+        padding-bottom: 12px;
+    }
+    .eyebrow {
+        font-size: 9pt;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #0f766e;
+        margin: 0 0 6px 0;
+    }
+    h1 {
+        font-size: 21pt;
+        line-height: 1.15;
+        font-weight: 800;
+        color: #0f172a;
+        margin: 0 0 6px 0;
+        letter-spacing: -0.02em;
+    }
+    .subtitle {
+        font-size: 11pt;
+        color: #475569;
+        margin: 0;
+    }
+    .meta-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 18px;
+        margin-top: 10px;
+        font-size: 9.5pt;
+        color: #334155;
+    }
+    .meta-strip strong {
+        color: #0f172a;
+    }
+
+    h2 {
+        font-size: 13.5pt;
+        font-weight: 700;
+        color: #0f172a;
+        border-bottom: 1px solid #cbd5e1;
+        padding-bottom: 4px;
+        margin: 0;
+    }
+    h3 {
+        font-size: 11pt;
+        font-weight: 700;
+        color: #0f766e;
+        margin: 0;
+    }
+    p {
+        margin: 0;
+    }
+    ul, ol {
+        margin: 0;
+        padding-left: 18px;
+    }
+    li + li {
+        margin-top: 4px;
+    }
+
+    .callout {
+        border-left: 4px solid #0f766e;
+        background-color: #f8fafc;
+        padding: 10px 14px;
+        font-size: 10pt;
+        color: #1e293b;
+    }
+    .callout strong {
+        color: #0f172a;
+    }
+
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 9.5pt;
+        line-height: 1.4;
+        overflow-wrap: break-word;
+    }
+    thead th {
+        background-color: #0f172a;
+        color: #ffffff;
+        font-weight: 600;
+        text-align: left;
+        padding: 7px 9px;
+        border: 1px solid #0f172a;
+    }
+    tbody td {
+        padding: 6.5px 9px;
+        border: 1px solid #cbd5e1;
+        vertical-align: top;
+    }
+    tbody tr:nth-child(even) td {
+        background-color: #f8fafc;
+    }
+
+    code {
+        font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace;
+        font-size: 8.8pt;
+        background-color: #f1f5f9;
+        padding: 1px 4px;
+        border: 1px solid #e2e8f0;
+        color: #0f172a;
+    }
+    .mono-block {
+        font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace;
+        font-size: 8.5pt;
+        line-height: 1.4;
+        background-color: #f8fafc;
+        border: 1px solid #cbd5e1;
+        padding: 10px 12px;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+        color: #0f172a;
+    }
+    .status-note {
+        font-size: 9.5pt;
+        color: #475569;
+        font-style: italic;
+    }
+
+.page-content > * + * { margin-top: 15px; }
+.page-content > :is(h1, h2, h3, h4) + * { margin-top: 7px; }
+.page-content > h2:not(:first-child) { margin-top: 18px; }
+.page-content > h3 { margin-top: 15px; }
+.page-content > .masthead { margin-bottom: 20px; }
+.page-content a { color: #0f766e; text-decoration-color: #6ea6a0; text-underline-offset: 2px; }
+.mono-block { margin-bottom: 0; }
+.compact td, .compact th { padding: 6px 8px; }
+.compact-list li + li { margin-top: 7px; }
+@media screen and (max-width: 600px) {
+  .page { height: auto; min-height: 0; }
+  .page-content { flex: initial; overflow: visible; }
+  .page-footer { margin-top: 18px; gap: 8px; }
+}
+</style>
+</head>
+<body>
+  <main>
+    <section class="page" aria-label="ReSil in plain language">
+      <div class="page-content">
+<header class="masthead">
+<p class="eyebrow">ReSil  |  Trace2Gate</p>
+<h1>Technical Architecture &amp; Implementation Plan</h1>
+<p class="subtitle">A plain-language overview, followed by the engineering design and two-person work plan.</p>
+<div class="meta-strip">
+<span><strong>Status</strong> Phase 1 complete</span>
+<span><strong>First target</strong> Digital MIL-STD-1553B controller</span>
+</div>
+</header>
+<h2>ReSil in Plain Language</h2>
+<p>A machine can be useful for years after one of its chips goes out of production. If that chip fails, a compatible replacement can preserve the existing board and software. ReSil is a project to build that replacement on a programmable chip and produce a record of how closely it behaves like the original.</p>
+<h3>How specialists do it and what ReSil changes</h3>
+<p>Established specialists already build this kind of replacement. For example, Siliscale uses available documentation or reference designs, then checks compatibility against models or original hardware. <a href="https://siliscale.com/capabilities/legacy-chip-replacement">Siliscale’s replacement workflow</a>.</p>
+<table class="compact">
+  <thead><tr><th scope="col" style="width:23%">Step</th><th scope="col" style="width:38%">Specialist-led project</th><th scope="col" style="width:39%">ReSil’s planned workflow</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Learn the old part</strong></td><td>Engineers study the interface and gather examples of how the part responds.</td><td>Record those inputs and responses in a form the test system can replay.</td></tr>
+    <tr><td><strong>Build and revise</strong></td><td>Engineers write the replacement design and revise it as they find differences.</td><td>AI proposes a design. Independent tools run the same tests on it and send specific mismatches back for the next revision.</td></tr>
+    <tr><td><strong>Show that it works</strong></td><td>The team compares the replacement against its reference and checks it on the intended system.</td><td>Each run produces a repeatable engineering record. Board and system validation follow before deployment.</td></tr>
+  </tbody>
+</table>
+<h3>The strategy we’re adapting</h3>
+<p>Recursion connects automated lab tests to computational models so the results inform the next round of experiments. ReSil adapts that feedback loop to obsolete chips. A design proposal becomes the experiment, the original chip or reference model supplies expected behavior, and each mismatch guides the next revision. The bet is that the test workflow gets reused while the part and its expected behavior change. <a href="https://www.recursion.com/faq">Recursion’s description of its closed-loop approach</a>.</p>
+<div class="callout"><strong>Where we are today.</strong> The software toolchain has passed its setup tests. The next milestone is one small block of the controller, with a working example and a deliberately broken one that the same tests reliably catch.</div>
+      </div>
+      <footer class="page-footer">
+        <span>ReSil (Trace2Gate) | Plain-language overview</span>
+        <span>Page 1 of 8</span>
+      </footer>
+    </section>
+    <section class="page" aria-label="Engineering context">
+      <div class="page-content">
+<h2>1. Engineering Problem &amp; Scope</h2>
+<p><strong>ReSil</strong> (engine codename <strong>Trace2Gate</strong>) is a black-box RTL reconstruction and verification engine. A replacement has to reproduce externally visible behavior, including timing, reset behavior, and register side effects, to remain compatible with its host firmware and board.</p>
+<p>The engine starts with a public pin interface and observed behavior. It proposes SystemVerilog, checks it against a hidden reference, and feeds concise failure evidence back into the next repair. Verified logic can then be synthesized for a reusable FPGA module.</p>
+<div class="callout">
+<strong>Where automation fits.</strong> An LLM proposes candidate logic. Deterministic tools compare its behavior, prove specified properties, and check that the RTL maps to the selected FPGA family.
+        </div>
+<h2>2. What Counts as the Reference</h2>
+<p>The oracle supplies expected responses at the chosen public boundary. Version the reference, port contract, and stimulus together so Vyrgi and Corline can reproduce the same verdict.</p>
+<table>
+<thead>
+<tr>
+<th scope="col" style="width: 23%;">Evidence source</th>
+<th scope="col" style="width: 37%;">What it establishes</th>
+<th scope="col" style="width: 40%;">What to record</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Public contract</strong></td>
+<td>Defines the pins, observables, and when the comparison is meaningful.</td>
+<td>Port and probe spec version, clock, reset behavior, and sample points.</td>
+</tr>
+<tr>
+<td><strong>Reference model</strong></td>
+<td>Establishes agreement with the model for the exercised scenarios.</td>
+<td>Model revision and assumptions, inputs, outputs, and stimulus seed.</td>
+</tr>
+<tr>
+<td><strong>Original device observations</strong></td>
+<td>Establishes agreement with a particular chip on the tests run against it.</td>
+<td>Part and revision, capture setup, stimulus, and observed digital responses.</td>
+</tr>
+</tbody>
+</table>
+      </div>
+      <footer class="page-footer">
+        <span>ReSil (Trace2Gate) | Engineering context</span>
+        <span>Page 2 of 8</span>
+      </footer>
+    </section>
+    <section class="page" aria-label="Target and deliverables">
+      <div class="page-content">
+<h2>3. Target Boundary &amp; Run Deliverables</h2>
+<p>A completed cloning run is expected to produce two engineering artifacts.</p>
+<ol>
+<li><strong>Synthesizable replacement candidate.</strong> Modular SystemVerilog, the FPGA target and constraints, synthesis resource counts, and the bitstream for the selected part when the implementation flow is complete.</li>
+<li><strong>Automated one-page sign-off report.</strong> Pass/fail by gate, exact match rate, functional and branch coverage, formal proof scope and status, and FPGA resource usage.</li>
+</ol>
+<h3>Digital and physical boundaries</h3>
+<p>The first target is the <strong>3.3 V digital side</strong> of a MIL-STD-1553B bus controller (BC) and remote terminal (RT). The FPGA connects to a carrier with the bus-side transceiver and isolation transformer. The data bus standard addresses both digital behavior and the physical interface. <a href="https://quicksearch.dla.mil/qsDocDetails.aspx?ident_number=36973">DLA ASSIST standard record</a>.</p>
+<table>
+<thead>
+<tr>
+<th scope="col" style="width: 27%;">Boundary</th>
+<th scope="col" style="width: 38%;">Responsibilities</th>
+<th scope="col" style="width: 35%;">Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>FPGA digital core</strong></td>
+<td>Manchester II codec, framing and parity, host registers, and BC/RT control.</td>
+<td>Per-block regression, integration tests, formal properties, and FPGA synthesis.</td>
+</tr>
+<tr>
+<td><strong>Analog carrier</strong></td>
+<td>Bus-side transceiver and coupling isolation transformer.</td>
+<td>Separate electrical and board-level validation.</td>
+</tr>
+<tr>
+<td><strong>Host integration</strong></td>
+<td>Visible register behavior, firmware expectations, and board interfaces.</td>
+<td>Bring-up and compatibility evidence on the intended host system.</td>
+</tr>
+</tbody>
+</table>
+<h3>First target-specific benchmark</h3>
+<p>Run an offline benchmark for <code>manchester_codec</code> and demonstrate a passing candidate and a reproducible failure on a deliberately broken candidate. Use the same comparison contract for the other three blocks before full BC/RT integration.</p>
+<div class="callout">
+  <strong>Three separate acceptance decisions.</strong> A digital comparison shows how the candidate behaved on the recorded tests. A synthesized design shows that it maps to an FPGA. A physical drop-in claim requires board bring-up, interface compatibility, and qualification evidence for the intended system.
+</div>
+      </div>
+      <footer class="page-footer">
+        <span>ReSil (Trace2Gate) | Target and deliverables</span>
+        <span>Page 3 of 8</span>
+      </footer>
+    </section>
+    <section class="page" aria-label="Verification architecture">
+      <div class="page-content">
+<h2>4. How the Engine Works (Non-Negotiable Architecture Rules)</h2>
+<ul>
+<li><strong>Strict Black-Box Isolation:</strong> AI agents may <em>never</em> read, grep, or inspect the hidden golden Verilog inside <code>targets/&lt;name&gt;/oracle/</code>. Agents only see the public port list, probed pin-level traces, and sliced failure diffs.</li>
+<li><strong>Separate Truth from Generation:</strong> The LLM never grades its own work. Only deterministic open-source EDA tools (Verilator, cocotb/pyUVM, SymbiYosys + Z3, Yosys) issue pass/fail scores and rewards.</li>
+<li><strong>Structured Counterexample Slicing:</strong> Raw waveform files (VCD/FST) are never dumped into LLM prompts. A Python slicer (<code>env/cex_slicer.py</code>) extracts only the <strong>first 3–5 failing cycles</strong> into a compact diff table plus a deterministic SHA-256 <code>error_hash</code>.</li>
+<li><strong>Modular RTL Decomposition:</strong> Instead of generating a monolithic blob for MIL-STD-1553B, the flagship chip is decomposed into four independently verified sub-blocks: <code>manchester_codec</code>, <code>word_framer_parity</code>, <code>csr_regfile</code>, and <code>bc_rt_fsm</code>.</li>
+</ul><h2>5. Automated RTL Verification Gates</h2>
+<p>The verifier runs five gates in order inside Docker. Passing them qualifies a candidate for the documented RTL verification scope. The reward of up to 170 points ranks candidates and can support later RL experiments. Release acceptance follows the evidence criteria on the next page.</p>
+<table>
+<thead>
+<tr>
+<th scope="col" style="width: 8%;">Gate</th>
+<th scope="col" style="width: 24%;">Verification Pillar</th>
+<th scope="col" style="width: 26%;">Open-Source Tool</th>
+<th scope="col" style="width: 42%;">Pass Condition &amp; Reward Signal</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>1</strong></td>
+<td>Hygiene &amp; Lint</td>
+<td><code>verilator --lint-only -Wall</code></td>
+<td>Syntax, widths, latches, loops. On failure, return diagnostics and score <strong>−10 + max(−5, −0.5 × error count)</strong>.</td>
+</tr>
+<tr>
+<td><strong>2</strong></td>
+<td>Cycle-Accurate Scoreboard</td>
+<td><code>cocotb 2.0+</code> &amp; <code>pyuvm</code></td>
+<td>Driver, monitor, and scoreboard vs. hidden oracle. Reward: <strong>0.0 to +100.0</strong> by exact match %.</td>
+</tr>
+<tr>
+<td><strong>3</strong></td>
+<td>Coverage Closure</td>
+<td>Verilator <code>--coverage</code> + <code>coverage.yml</code></td>
+<td>Line/branch and functional bin closure. Bonus: <strong>+20.0</strong> when threshold is met.</td>
+</tr>
+<tr>
+<td><strong>4</strong></td>
+<td>Formal Proofs</td>
+<td>SymbiYosys (<code>sby</code>) + Z3</td>
+<td>Non-vacuous <code>cover</code> + k-induction <code>prove</code> with SVA assertions. Pass bonus: <strong>+30.0</strong>.</td>
+</tr>
+<tr>
+<td><strong>5</strong></td>
+<td>Synthesis &amp; QoR</td>
+<td><code>Yosys</code> (iCE40/ECP5/Gowin)</td>
+<td>Zero inferred latches; rewards smaller LUT/FF footprint. Bonus: <strong>0.0 to +20.0</strong>.</td>
+</tr>
+</tbody>
+</table>
+<h3>What zero diff means</h3>
+<p>Specify the reference and its revision, stimulus version and seed, compared pins and sampling policy, and matched cycle or transaction count. A formal property result should identify its assumptions and proof mode. A protocol-model demo establishes agreement with that model. A chip-specific compatibility claim needs observations from the identified chip.</p>
+      </div>
+      <footer class="page-footer">
+        <span>ReSil (Trace2Gate) | Verification architecture</span>
+        <span>Page 4 of 8</span>
+      </footer>
+    </section>
+    <section class="page" aria-label="Verification sufficiency">
+      <div class="page-content">
+<h2>6. Verification Coverage &amp; Release Evidence</h2>
+<p>The five gates are the repeatable RTL baseline. A test adds confidence when it covers a distinct requirement or failure mode, checks an assumption independently, or exercises a different level of integration. Set acceptance criteria against the intended use and the consequences of a defect. <a href="https://www.nasa.gov/reference/2-0-fundamentals-of-systems-engineering/">NASA verification and validation guidance</a>.</p>
+<table class="compact">
+  <thead><tr><th scope="col" style="width:22%">Level</th><th scope="col" style="width:39%">Evidence to collect</th><th scope="col" style="width:39%">Gap it addresses</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Block RTL</strong></td><td>Requirement-linked directed tests, randomized cases, negative cases, and an independent regression set held out from the repair loop. Review functional bins and formal assumptions.</td><td>Code coverage can be high while an important requirement is untested. A proof is scoped to the properties and assumptions supplied.</td></tr>
+    <tr><td><strong>Integrated RTL</strong></td><td>End-to-end transactions with the host interface and composed blocks. Exercise reset, backpressure, and recovery wherever the contract defines them.</td><td>Blocks that pass on their own can disagree about event ordering, timing, or reset behavior once connected.</td></tr>
+    <tr><td><strong>Implemented FPGA</strong></td><td>Review clock and reset domain crossings where applicable. Check post-route timing and constraints on the actual target part. <a href="https://docs.amd.com/r/en-US/conversion-methodology/Timing-Closure">Timing closure reference</a>.</td><td>Successful synthesis and resource counts establish mapping. Physical path timing and safe crossings require separate analysis.</td></tr>
+    <tr><td><strong>Board and host</strong></td><td>Bench or hardware-in-the-loop results on the intended FPGA, carrier, and host. Use applicable conformance and qualification evidence before deployment claims.</td><td>Digital traces and properties leave electrical behavior, firmware interoperability, and operating conditions to be validated on the system.</td></tr>
+  </tbody>
+</table>
+<h3>How we decide there is enough evidence</h3>
+<p>For each in-scope requirement, record its ID, source, verification level, passing criterion, test or property, result, and evidence link. Review uncovered bins and proof assumptions. Keep release-blocking gaps open until there is evidence that resolves them, and record approved exclusions with their scope and rationale. <a href="https://www.nasa.gov/reference/system-engineering-handbook-appendix/">NASA requirements verification matrix example</a>.</p>
+<div class="callout">
+  <strong>Example requirement.</strong> Reset clears any pending valid output. A directed test resets a block with output pending and checks the public valid signal. An independent integration test repeats the check at the subsystem interface. If reset can cross a clock domain, review that path separately in the implemented design.
+</div>
+      </div>
+      <footer class="page-footer">
+        <span>ReSil (Trace2Gate) | Verification sufficiency</span>
+        <span>Page 5 of 8</span>
+      </footer>
+    </section>
+    <section class="page" aria-label="Automation and ownership">
+      <div class="page-content">
+<h2>7. 3-Tier OpenAI Routing &amp; Budget Guardrails</h2>
+<p>The planned router has a <strong>$78 project API budget</strong> and uses the verifier’s error hash to detect repeated failures. Static prompt prefixes (port specs, <code>coverage.yml</code>, constraints) remain byte-for-byte identical across retries to capture prompt caching discounts.</p>
+<table>
+<thead>
+<tr>
+<th scope="col" style="width: 12%;">Tier</th>
+<th scope="col" style="width: 24%;">Model</th>
+<th scope="col" style="width: 24%;">Role</th>
+<th scope="col" style="width: 40%;">Trigger &amp; Cost Rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Tier 1</strong></td>
+<td><code>gpt-6-luna</code></td>
+<td>Logs, schemas &amp; reports</td>
+<td>Parsing errors, generating <code>coverage.yml</code>, boilerplate, and Sign-Off Reports.</td>
+</tr>
+<tr>
+<td><strong>Tier 2</strong></td>
+<td><code>gpt-6.2-sol</code></td>
+<td>Default RTL proposer</td>
+<td>Modular SystemVerilog generation and standard iterative repairs.</td>
+</tr>
+<tr>
+<td><strong>Tier 3</strong></td>
+<td><code>gpt-6.3-astra</code></td>
+<td>Escalation bailout</td>
+<td>Triggered <strong>only</strong> when <code>gpt-6.2-sol</code> repeats the same <code>error_hash</code> twice in a row.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Planned runtime caps.</strong> <code>MAX_COST_PER_SUBBLOCK_USD = $2.50</code>, <code>MAX_COST_PER_RUN_USD = $5.00</code>, and <code>MAX_RETRIES_PER_SUBBLOCK = 8</code>. The run will log each passing or improving candidate to <code>logs/winning_traces.jsonl</code> to build a proprietary dataset for future local RL/SFT distillation.</p>
+<p class="status-note">Model IDs in this table are the project’s proposed configuration. Confirm availability and rates before live calls. The first verification milestone runs without API access.</p>
+<h2>8. Team Work Split &amp; File Boundaries</h2>
+<p>Vyrgi owns the RTL and verification engine. Corline owns the public fixtures and a directed regression, taking it from a written requirement through stimulus, checks, and a Docker result.</p>
+<table class="compact">
+  <thead><tr><th scope="col" style="width:24%">Owner</th><th scope="col" style="width:40%">Phase 2 ownership</th><th scope="col" style="width:36%">Later ownership</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><strong>Vyrgi</strong><br/>RTL and verification engine</td>
+      <td>Reference selection, oracle runner, cocotb/pyUVM harness, coverage and synthesis gates, <code>env/verifier.py</code>, <code>env/legacy_env.py</code>, and the counterexample slicer.</td>
+      <td>Router, planner, proposer, clone CLI, report generator, formal checks, RTL integration, and FPGA timing evidence.</td>
+    </tr>
+    <tr>
+      <td><strong>Corline</strong><br/>Fixtures and regression tests</td>
+      <td>Public spec and pass/fail fixtures. After the runner lands, write a directed cocotb test, run it in Docker, and add the test and result to the requirements matrix.</td>
+      <td>Add directed cases for uncovered requirements and maintain the sign-off report template and run instructions.</td>
+    </tr>
+  </tbody>
+</table>
+<p>Vyrgi and Corline review each other’s PRs. Vyrgi reviews expected outputs and owns any verifier or RTL changes that a regression exposes. Corline records the reproduction steps and checks the fix with the same test.</p>
+      </div>
+      <footer class="page-footer">
+        <span>ReSil (Trace2Gate) | Automation and ownership</span>
+        <span>Page 6 of 8</span>
+      </footer>
+    </section>
+    <section class="page" aria-label="Repository and handoff">
+      <div class="page-content">
+<h2>9. Current Progress &amp; Repository Status</h2>
+<p><strong>Phase 1 is complete.</strong> The <code>resil:phase1</code> container passed lint, simulation, FST and coverage export, SymbiYosys proof and cover with Z3, and iCE40 synthesis with networking disabled. The smoke test uses a small synthetic design. Phase 2 is the next target-specific milestone. <a href="https://github.com/badgerbees/resil/commit/8ef9306673544fd154aba012e0ac93264e850ece">Initial commit on main</a>.</p>
+<pre class="mono-block">docker/Dockerfile             Pinned Ubuntu / Verilator image
+scripts/smoke_test.sh         Offline toolchain smoke test
+targets/mil_std_1553b/
+  oracle/&lt;block&gt;/              Private reference placeholders
+  spec/&lt;block&gt;/                Public contract placeholders
+  tests/&lt;block&gt;/               Per-block harness placeholders
+env/ and agents/              Phase 1 placeholders
+logs/winning_traces.jsonl     Empty run history</pre>
+<p>Each target directory has a separate slot for each block.</p>
+<ul>
+  <li><code>manchester_codec</code> handles Manchester II encoding and decoding.</li>
+  <li><code>word_framer_parity</code> handles word boundaries, sync type, and odd parity.</li>
+  <li><code>csr_regfile</code> owns host register behavior and RT address matching.</li>
+  <li><code>bc_rt_fsm</code> owns protocol sequencing, the response watchdog, and error handling.</li>
+</ul>
+<h2>10. The Shared Handoff Contract</h2>
+<p>Version the public interface in Corline’s first PR. Check in one synthetic pass case and one mismatch case so Vyrgi can build the verifier against an agreed input and expected result.</p>
+<table class="compact">
+  <thead><tr><th scope="col" style="width:25%">Artifact</th><th scope="col" style="width:38%">Agreed contents</th><th scope="col" style="width:37%">Producer and consumer</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Public port and probe spec</strong></td><td>Pin names, widths, direction, clock and reset semantics, sampling edge, and a minimal stimulus format.</td><td>Corline records the contract and builds the fixtures. Vyrgi validates the timing and expected behavior.</td></tr>
+    <tr><td><strong>Comparison result</strong></td><td>Block and fixture identifiers, stimulus seed, compared and matched totals, first failing signal, and mismatch details.</td><td>Vyrgi’s verifier produces it. Corline links a result to the requirement exercised by her test.</td></tr>
+    <tr><td><strong>Agent-facing diff</strong></td><td>Three to five failing cycles when available, with cycle, inputs, expected, observed, and diff bits. Hash the canonical error signature.</td><td>Vyrgi implements slicing and hashing. Corline reruns a known failure and checks the reported result against the fixture.</td></tr>
+  </tbody>
+</table>
+<div class="callout">
+  <strong>Isolation boundary.</strong> The trusted runner compiles and probes the reference. Generation receives a curated input set containing public ports, approved pin traces, and sliced diffs. Keep private source, unrestricted process output, and raw waveforms outside the agent context and its filesystem mounts.
+</div>
+      </div>
+      <footer class="page-footer">
+        <span>ReSil (Trace2Gate) | Repository and handoff</span>
+        <span>Page 7 of 8</span>
+      </footer>
+    </section>
+    <section class="page" aria-label="Delivery plan">
+      <div class="page-content">
+<h2>11. First Three PRs</h2>
+<p>Each PR hands off a reviewed, merged artifact. Start the next PR’s implementation once that handoff is complete.</p>
+<table class="compact">
+  <thead><tr><th scope="col" style="width:23%">PR and owner</th><th scope="col" style="width:25%">Start when</th><th scope="col" style="width:52%">Handoff required before merge</th></tr></thead>
+  <tbody>
+    <tr><td><strong>1. Codec contract and fixtures</strong><br/>Corline</td><td>Vyrgi confirms the reference, initial scope, and expected behavior.</td><td>Corline completes the public spec and synthetic pass/fail fixtures. Vyrgi reviews and merges them before starting the verifier.</td></tr>
+    <tr><td><strong>2. Codec verifier and slicer</strong><br/>Vyrgi</td><td>PR 1 has merged.</td><td>Vyrgi implements the offline runner and slicer. The demo includes a passing run, a deliberate mismatch with a repeatable diff and hash, and lint, coverage, and synthesis results.</td></tr>
+    <tr><td><strong>3. Directed codec regression</strong><br/>Corline</td><td>PR 2 has merged and the Docker test command is ready.</td><td>Corline writes a cocotb test for reset and recovery using the public pins. She checks the first valid output against the agreed expectation, runs it in Docker, and links the result to the requirement. Vyrgi reviews the check.</td></tr>
+  </tbody>
+</table>
+<h3>Work through the remaining phases in order</h3>
+<ol class="compact-list">
+  <li><strong>Phase 2.</strong> Close the codec benchmark with deterministic lint, simulation, coverage, and synthesis. Record the formal gate as pending. Keep a passing case, a deliberate failure, and the expected diff under regression.</li>
+  <li><strong>Phase 3.</strong> Wire the router and proposer to that benchmark. Test escalation, retry limits, and cost accounting with a fake API client before a budgeted live run. Verify that improving candidates produce the expected JSONL records.</li>
+  <li><strong>Phase 4.</strong> Add formal prove and cover, then generate the one-page report from machine-readable gate outputs. Preserve proof scope and assumptions in the report.</li>
+  <li><strong>Phase 5.</strong> Validate framing/parity and the CSR block independently, then integrate the BC/RT controller and run the full digital target suite.</li>
+</ol>
+<h3>Decisions to make at the first working session</h3>
+<p>Vyrgi confirms the oracle source and revision, the initial simulator clock, and whether the first milestone is protocol-model agreement or chip-specific compatibility. Corline records those decisions and the expected passing and failing examples in PR 1.</p>
+<div class="callout">
+  <strong>Joint definition of done for the first demo.</strong> Vyrgi and Corline can rerun the same seeded codec case in Docker and see a match on the good candidate, a reproducible compact diff on the broken candidate, and the same coverage and synthesis status.
+</div>
+      </div>
+      <footer class="page-footer">
+        <span>ReSil (Trace2Gate) | Delivery plan</span>
+        <span>Page 8 of 8</span>
+      </footer>
+    </section>
+  </main>
+</body>
+</html>
