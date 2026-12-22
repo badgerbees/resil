@@ -1,0 +1,72 @@
+{
+  "target": "z80_slice",
+  "reference": "z80_slice_protocol_model_v1.0",
+  "blocks": {
+    "z80_alu": {
+      "inputs": {
+        "clk": 1,
+        "rst_n": 1,
+        "op": 3,
+        "lhs": 8,
+        "rhs": 8,
+        "carry_in": 1
+      },
+      "outputs": {
+        "result": 8,
+        "flags": 8
+      },
+      "functional_bins": [
+        "add",
+        "adc",
+        "sub",
+        "sbc",
+        "and",
+        "xor",
+        "or",
+        "cp",
+        "reset"
+      ]
+    },
+    "z80_regs": {
+      "inputs": {
+        "clk": 1,
+        "rst_n": 1,
+        "write_en": 1,
+        "write_sel": 3,
+        "write_data": 8,
+        "read_sel": 3,
+        "pair_sel": 2
+      },
+      "outputs": {
+        "read_data": 8,
+        "pair_data": 16,
+        "accumulator": 8,
+        "flags": 8
+      },
+      "functional_bins": [
+        "all_registers",
+        "all_pairs",
+        "write_disabled",
+        "reset_clears"
+      ]
+    },
+    "z80_decoder": {
+      "inputs": {
+        "clk": 1,
+        "rst_n": 1,
+        "opcode": 8
+      },
+      "outputs": {
+        "kind": 3,
+        "length": 2,
+        "dst_sel": 3,
+        "src_sel": 3,
+        "alu_op": 3
+      },
+      "functional_bins": [
+        "all_opcodes",
+        "reset_clears"
+      ]
+    }
+  }
+}
