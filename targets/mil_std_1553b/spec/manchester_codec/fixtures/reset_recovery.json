@@ -1,0 +1,21 @@
+{
+  "fixture_id": "mc_reset_recovery_001",
+  "block": "manchester_codec",
+  "spec_version": "v1.0",
+  "clock_mhz": 48,
+  "half_bit_cycles": 24,
+  "full_bit_cycles": 48,
+  "reset": "rst_n_active_low_sync",
+  "sampling_edge": "posedge",
+  "expected_result": "PASS",
+  "requirement": "PR3-RESET-RECOVERY",
+  "description": "Hold active-low sync reset to clear outputs, release reset, then verify first valid TX Manchester II bit (1 -> 0).",
+  "cycles": [
+    {"cycle": 0, "rst_n": 0, "tx_valid": 0, "tx_bit": 0, "expected_tx_manch": 0, "expected_rx_valid": 0, "expected_rx_bit": 0},
+    {"cycle": 1, "rst_n": 0, "tx_valid": 0, "tx_bit": 0, "expected_tx_manch": 0, "expected_rx_valid": 0, "expected_rx_bit": 0},
+    {"cycle": 2, "rst_n": 1, "tx_valid": 1, "tx_bit": 1, "expected_tx_manch": 1, "expected_rx_valid": 0, "expected_rx_bit": 0},
+    {"cycle": 25, "rst_n": 1, "tx_valid": 0, "tx_bit": 0, "expected_tx_manch": 1, "expected_rx_valid": 0, "expected_rx_bit": 0},
+    {"cycle": 26, "rst_n": 1, "tx_valid": 0, "tx_bit": 0, "expected_tx_manch": 0, "expected_rx_valid": 0, "expected_rx_bit": 0},
+    {"cycle": 49, "rst_n": 1, "tx_valid": 0, "tx_bit": 0, "expected_tx_manch": 0, "expected_rx_valid": 0, "expected_rx_bit": 0}
+  ]
+}
