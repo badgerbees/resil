@@ -48,14 +48,15 @@ class OfflineGateTest(unittest.TestCase):
     def test_pass_candidate_completes_all_pr2_gates(self):
         result = verify(PASSING)
         self.assertEqual(result["status"], "pass", result)
-        for gate in ("lint", "simulation", "coverage", "synthesis"):
+        for gate in ("lint", "simulation", "coverage", "formal", "synthesis"):
             self.assertEqual(result["gates"][gate]["status"], "pass")
         self.assertEqual(result["gates"]["simulation"]["match_pct"], 100.0)
         self.assertEqual(result["gates"]["coverage"]["uncovered_bins"], [])
-        self.assertEqual(result["gates"]["formal"]["status"], "pending")
+        self.assertEqual(result["gates"]["formal"]["prove"]["status"], "pass")
+        self.assertEqual(result["gates"]["formal"]["cover"]["status"], "pass")
         self.assertGreater(result["gates"]["synthesis"]["luts"], 0)
         self.assertGreater(result["gates"]["synthesis"]["ffs"], 0)
-        self.assertGreater(result["reward"], 120)
+        self.assertGreater(result["reward"], 150)
         self.assertIsNone(result["error_hash"])
 
     def test_broken_rtl_produces_the_same_compact_diff_on_replay(self):
@@ -65,7 +66,7 @@ class OfflineGateTest(unittest.TestCase):
         self.assertEqual(first["gates"]["lint"]["status"], "pass")
         self.assertEqual(first["gates"]["simulation"]["status"], "fail", first)
         self.assertEqual(first["gates"]["coverage"]["status"], "skipped")
-        self.assertEqual(first["gates"]["formal"]["status"], "pending")
+        self.assertEqual(first["gates"]["formal"]["status"], "skipped")
         self.assertEqual(first["gates"]["synthesis"]["status"], "skipped")
         self.assertRegex(first["error_hash"], re.compile(r"^[a-f0-9]{64}$"))
         lines = first["trace_diff"].splitlines()

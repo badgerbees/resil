@@ -1,0 +1,27 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+prove: depth $proof_depth
+cover: depth $cover_depth
+timeout 85
+prove: vcd_sim on
+
+[engines]
+prove: smtbmc --unroll z3
+cover: smtbmc --unroll z3
+prove: abc pdr
+
+[script]
+read_rtlil reference.il
+prove: read_verilog -formal -sv -D CANDIDATE_TOP=$top $sources miter.sv
+cover: read_verilog -formal -sv -D CANDIDATE_TOP=$top -D FORMAL_COVER $sources miter.sv
+prep -top codec_formal -flatten
+
+[files]
+reference.il
+miter.sv
+$source_list

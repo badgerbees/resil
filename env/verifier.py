@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from env.cex_slicer import slice_counterexample
+from env.formal import compile_reference, run_formal
 from targets.mil_std_1553b.tests.manchester_codec.vectors import directed_scenarios
 
 
@@ -16,6 +17,7 @@ TARGET = Path(__file__).resolve().parents[1] / "targets" / "mil_std_1553b"
 SPEC = TARGET / "spec" / "manchester_codec"
 ORACLE = TARGET / "oracle" / "manchester_codec" / "manchester_codec_oracle.sv"
 BENCH = "targets.mil_std_1553b.tests.manchester_codec.codec_bench"
+FORMAL_ASSETS = TARGET / "tests" / "manchester_codec" / "formal"
 INPUTS = ("rst_n", "rx_manch", "tx_bit", "tx_valid")
 OUTPUTS = ("rx_bit", "rx_valid", "tx_manch")
 FAMILIES = {
@@ -87,6 +89,29 @@ def _stimulus(extra_fixtures):
         checks.update({len(vectors) + cycle: outputs for cycle, outputs in expected.items()})
         vectors.extend(case)
     return vectors, checks, bins
+
+
+def capture_reference(extra_fixtures=()):
+    """Trusted probe entry point. Export only the ordered sampled outputs of the reference."""
+    vectors, checks, _ = _stimulus(extra_fixtures)
+    with TemporaryDirectory(prefix="resil-probe-") as tmp:
+        try:
+            observed = _simulate([ORACLE], ORACLE.stem, Path(tmp) / "reference", {"vectors": vectors})["observed"]
+        except (Exception, SystemExit):
+            raise ValueError("Private reference simulation failed.") from None
+    _validate_reference(observed, vectors, checks)
+    return observed
+
+
+def _validate_reference(reference, vectors, checks):
+    if not isinstance(reference, list) or len(reference) != len(vectors) or any(
+        not isinstance(sample, dict) or set(sample) != set(OUTPUTS)
+        or any(type(value) is not int or value not in (0, 1) for value in sample.values())
+        for sample in reference
+    ):
+        raise ValueError("Reference trace does not match the public cycle and pin contract.")
+    if any(reference[cycle][pin] != value for cycle, expected in checks.items() for pin, value in expected.items()):
+        raise ValueError("Reference disagrees with a public fixture expectation.")
 
 
 def _run(args, work):
@@ -185,8 +210,8 @@ def _synthesize(sources, top, work, family, settings):
             "qor_bonus": round(20 * max(0, 1 - cost), 4)}
 
 
-def verify(candidate, *, sources=(), extra_fixtures=(), family="ice40"):
-    """Verify one codec candidate in the trusted tool container. Gate 4 is pending."""
+def verify(candidate, *, sources=(), extra_fixtures=(), family="ice40", reference=None, formal_model=None):
+    """Verify one codec candidate in the trusted tool container."""
     paths = [Path(path).resolve(strict=True) for path in (candidate, *sources)]
     if any("oracle" in path.parts or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.sv", path.name) for path in paths):
         raise ValueError("Candidate and support sources must be public SystemVerilog files with identifier filenames")
@@ -196,7 +221,6 @@ def verify(candidate, *, sources=(), extra_fixtures=(), family="ice40"):
         raise ValueError(f"Unsupported FPGA family: {family}")
     top = paths[0].stem
     gates = {name: {"status": "skipped"} for name in ("lint", "simulation", "coverage", "formal", "synthesis")}
-    gates["formal"]["status"] = "pending"
     result = {
         "status": "fail", "target": "mil_std_1553b", "subblock": "manchester_codec",
         "reference": {"type": "protocol_model", "revision": "v1.0"}, "gates": gates,
@@ -221,14 +245,12 @@ def verify(candidate, *, sources=(), extra_fixtures=(), family="ice40"):
 
         vectors, checks, bins = _stimulus(extra_fixtures)
         try:
-            reference = _simulate([ORACLE], ORACLE.stem, work / "reference", {"vectors": vectors})["observed"]
-        except (Exception, SystemExit):
-            gates["simulation"] = {"status": "error", "diagnostics": ["Private reference simulation failed."]}
-            return result
-        if len(reference) != len(vectors) or any(
-            reference[cycle][pin] != value for cycle, expected in checks.items() for pin, value in expected.items()
-        ):
-            gates["simulation"] = {"status": "error", "diagnostics": ["Reference disagrees with a public fixture expectation."]}
+            if reference is None:
+                reference = capture_reference(extra_fixtures)
+            else:
+                _validate_reference(reference, vectors, checks)
+        except ValueError as error:
+            gates["simulation"] = {"status": "error", "diagnostics": [str(error)]}
             return result
 
         simulation_work = candidate_work / "simulation"
@@ -256,6 +278,18 @@ def verify(candidate, *, sources=(), extra_fixtures=(), family="ice40"):
         if gates["coverage"]["status"] == "fail":
             return result
         result["reward"] += 20.0
+
+        try:
+            if formal_model is None:
+                formal_model = compile_reference(ORACLE)
+            gates["formal"], diff, signature = run_formal(staged, top, work / "formal", FORMAL_ASSETS, formal_model)
+        except (OSError, ValueError) as error:
+            gates["formal"] = {"status": "error", "diagnostics": [str(error)]}
+            return result
+        if gates["formal"]["status"] != "pass":
+            result.update(trace_diff=diff, error_hash=signature)
+            return result
+        result["reward"] += 30.0
 
         gates["synthesis"] = _synthesize(staged, top, candidate_work, family, settings)
         result["acceptance"]["fpga_mapping"] = gates["synthesis"]["status"]
