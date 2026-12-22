@@ -1,0 +1,19 @@
+{
+  "target": "arinc_429",
+  "reference": "arinc_429_protocol_model_v1.0",
+  "clock_hz": 1000000,
+  "sampling_edge": "posedge",
+  "reset": {"signal": "rst_n", "active_low": true, "synchronous": true},
+  "blocks": {
+    "arinc429_tx": {
+      "inputs": {"clk": 1, "rst_n": 1, "word_valid": 1, "word_data": 32},
+      "outputs": {"word_ready": 1, "tx_hi": 1, "tx_lo": 1},
+      "functional_bins": ["label_and_parity", "consecutive_words", "reset_during_word"]
+    },
+    "arinc429_rx_parity": {
+      "inputs": {"clk": 1, "rst_n": 1, "rx_hi": 1, "rx_lo": 1},
+      "outputs": {"word_valid": 1, "word_data": 32, "parity_err": 1, "line_err": 1},
+      "functional_bins": ["valid_word", "bad_parity", "invalid_11", "short_gap", "malformed_pulse", "reset_during_word"]
+    }
+  }
+}
