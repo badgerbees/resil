@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ReSil / Controller evidence</title>
+<style>
+:root{color-scheme:dark;--bg:#0c1119;--panel:#121a25;--line:#273548;--ink:#eef4fc;--muted:#a0b1c5;--mint:#76e4b5;--blue:#87b5ff;--bad:#ff9d9b;--code:Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}a{color:var(--blue)}button,select,input{font:inherit;accent-color:var(--mint)}button,select{color:var(--ink);background:#1b2939;border:1px solid var(--line);border-radius:7px;padding:7px 11px}button[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:3px}main{width:min(1220px,100% - 48px);margin:30px auto 60px}header{border-bottom:1px solid var(--line);padding-bottom:24px;display:flex;align-items:flex-end;justify-content:space-between;gap:20px}header p{margin:0;color:var(--muted)}h1{font-size:clamp(30px,5vw,54px);line-height:1.1;letter-spacing:-.045em;margin:4px 0 9px}h2{font-size:19px;margin:0}h3{font-size:15px;margin:0 0 8px}.brand{color:var(--mint);font:700 12px var(--code);letter-spacing:.12em}.actions,.head,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.head{justify-content:space-between;margin-bottom:12px}.grid{display:grid;grid-template-columns:1.22fr 1fr;gap:18px;margin:18px 0}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;min-width:0}.state{font:700 12px var(--code);color:var(--muted)}.pass{color:var(--mint)}.fail{color:var(--bad)}.muted{color:var(--muted)}.scope{margin:8px 0 0;color:var(--muted)}.chips{display:flex;gap:6px;flex-wrap:wrap}.chips button{font:13px var(--code)}table{width:100%;border-collapse:collapse;margin-top:12px}td{border-top:1px solid var(--line);padding:7px 4px}td:last-child{text-align:right;font:13px var(--code)}.details{font:14px/1.55 var(--code);white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin:10px 0;background:var(--bg);border:1px solid var(--line);border-radius:7px}.wave{width:100%;height:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px}.wave text{font:12px var(--code);fill:var(--muted)}.wave path,.wave line{vector-effect:non-scaling-stroke}.range{width:100%;margin:8px 0}.schematic{width:100%;height:375px;object-fit:contain;background:#f5f6f8;border:1px solid var(--line);border-radius:8px}.small{font:13px var(--code);color:var(--muted)}.evidence{display:grid;gap:10px}.evidence .panel{padding:12px}.foot{font-size:13px;color:var(--muted);margin-top:12px}@media(max-width:900px){.grid{grid-template-columns:1fr}}@media(max-width:540px){main{width:calc(100% - 24px);margin-top:15px}header{align-items:flex-start;flex-direction:column}.panel{padding:12px}.schematic{height:240px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><p class="brand">RESIL / TRACE2GATE</p><h1>Controller evidence</h1><p>Digital MIL-STD-1553B · Single-word BC-to-RT benchmark</p></div>
+  <div class="actions"><span id="verdict" class="state"></span><a href="signoff.md">Sign-off report</a></div>
+</header>
+<div class="grid">
+  <section class="panel"><div class="head"><h2>Block verification</h2><span id="area" class="small"></span></div><div class="chips" id="blocks"></div><table aria-label="Verification gates"><tbody id="gates"></tbody></table><p id="block-scope" class="scope"></p></section>
+  <section class="panel"><div class="head"><h2>Receive sampling proof</h2><span id="cost" class="small"></span></div><p id="proof-context" class="scope"></p><div class="details" id="counterexample"></div><p id="proof-result" class="state"></p></section>
+</div>
+<section class="panel">
+  <div class="head"><h2>Recorded digital signal trace</h2><label>Scenario <select id="scenario"></select></label></div>
+  <svg class="wave" id="wave" viewBox="0 0 950 138" role="img" aria-label="BC transmit, RT transmit and RT sync midpoint"></svg>
+  <label class="small" for="cursor">Cycle cursor</label><input class="range" id="cursor" type="range" min="0" max="720" value="0" aria-label="Cycle from parity midpoint">
+  <div class="row small"><span id="cursor-value"></span><span id="timing"></span></div>
+</section>
+<section class="panel" style="margin-top:18px">
+  <div class="head"><h2>Synthesized circuit</h2><div class="actions"><a href="controller-gates.svg" target="_blank" rel="noopener">Controller gates</a><a href="codec-gates.svg" target="_blank" rel="noopener">Codec gates</a></div></div>
+  <img class="schematic" src="controller-hierarchy.svg" alt="Yosys circuit schematic showing the controller modules and connections">
+  <p class="foot">Yosys netlist views. FPGA timing and physical board qualification are separate from this benchmark.</p>
+</section>
+</main>
+<script id="evidence" type="application/json">__RESIL_EVIDENCE__</script>
+<script>
+const evidence = JSON.parse(document.getElementById('evidence').textContent);
+const get = id => document.getElementById(id);
+const verdict = get('verdict');
+verdict.textContent = evidence.status === 'pass' ? 'ALL GATES PASSED' : 'EVIDENCE INCOMPLETE';
+verdict.classList.add(evidence.status === 'pass' ? 'pass' : 'fail');
+const display = { manchester_codec:'Manchester codec', word_framer_parity:'Word framer', csr_regfile:'Register file', bc_rt_fsm:'BC / RT control', mil_std_1553b_top:'Integrated top' };
+const labels = {lint:'Lint', simulation:'Simulation', coverage:'Coverage', formal:'Formal', synthesis:'Synthesis'};
+function block(name){
+  const result = evidence.blocks[name] || {};
+  for(const button of get('blocks').children) button.setAttribute('aria-pressed',String(button.dataset.block === name));
+  get('gates').replaceChildren();
+  for(const [key,label] of Object.entries(labels)){
+    const status = result[key]?.status || 'missing';
+    const row = get('gates').insertRow();
+    row.insertCell().textContent = label;
+    const cell = row.insertCell(); cell.textContent = status.toUpperCase(); cell.classList.add(status === 'pass' ? 'pass' : status === 'fail' ? 'fail' : 'muted');
+  }
+  const synth = result.synthesis || {};
+  get('area').textContent = synth.luts === undefined ? 'Area unavailable' : `${synth.luts} LUT / ${synth.ffs} FF`;
+  const simulation = result.simulation || {};
+  const comparison = simulation.total_cycles ? `${simulation.matching_cycles}/${simulation.total_cycles} cycles matched.` : simulation.scenarios ? `${simulation.scenarios.length} integration scenarios passed.` : 'Simulation evidence unavailable.';
+  get('block-scope').textContent = comparison + (result.formal?.scope ? ` Formal scope: ${result.formal.scope}.` : '');
+}
+for(const [name,label] of Object.entries(display)){
+  const button = document.createElement('button'); button.type = 'button'; button.dataset.block = name; button.textContent=label;
+  button.addEventListener('click',()=>block(name)); get('blocks').append(button);
+}
+block('mil_std_1553b_top');
+const failure = evidence.codec_failure;
+get('cost').textContent = evidence.codec_run?.cost_usd !== undefined ? `$${evidence.codec_run.cost_usd.toFixed(5)} codec API cost` : 'Codec API cost unavailable';
+get('proof-context').textContent = failure?.gates?.simulation?.match_pct === 100 ? 'The first candidate matched every simulation cycle. Formal found a receive-sampling mismatch.' : 'Saved formal comparison of the initial and repaired codec.';
+get('counterexample').textContent = failure?.trace_diff || 'No saved codec counterexample was supplied.';
+const proof = evidence.blocks.manchester_codec?.formal;
+get('proof-result').textContent = proof?.status === 'pass' ? 'REPAIRED CODEC · PROVE AND COVER PASSED' : 'REPAIRED PROOF UNAVAILABLE';
+get('proof-result').classList.toggle('pass',proof?.status === 'pass');
+const scenarios = {valid_transfer:'Valid transfer',missing_rt:'Muted RT',bad_parity:'Bad parity',invalid_manchester:'Invalid Manchester',valid_zero_payload:'Zero payload',valid_other_address:'Alternate RT address',unsupported_command:'Unsupported command',other_terminal:'Other terminal'};
+for(const id of Object.keys(evidence.traces)) get('scenario').add(new Option(scenarios[id] || id,id));
+const svgNS='http://www.w3.org/2000/svg';
+function mark(tag,attrs,text){const node=document.createElementNS(svgNS,tag);for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value);if(text)node.textContent=text;get('wave').append(node);}
+function draw(){
+  const trace=evidence.traces[get('scenario').value];
+  get('wave').replaceChildren();
+  if(!trace || !trace.pins?.length){mark('text',{x:14,y:34},'No integrated pin trace available.');get('cursor').disabled=true;return;}
+  const cursor=Number(get('cursor').value), x=cycle=>120+cycle/720*810;
+  const latest=trace.pins.filter(sample=>sample[0]<=cursor).at(-1)||trace.pins[0];
+  for(const tick of [0,192,384,576,672]){mark('line',{x1:x(tick),x2:x(tick),y1:6,y2:112,stroke:'#273548'});mark('text',{x:x(tick),y:130,'text-anchor':'middle'},String(tick));}
+  const names=['BC TX','RT TX','RT SYNC MID'], colors=['#76e4b5','#87b5ff','#ffc787'];
+  for(let index=1;index<=3;index++){
+    const base=32+(index-1)*36,y=value=>base-15*value;
+    mark('text',{x:12,y:base},names[index-1]);
+    let d=`M${x(0)} ${y(trace.pins[0][index])}`;
+    for(const pin of trace.pins.slice(1)) d+=`H${x(pin[0])}V${y(pin[index])}`;
+    d+=`H${x(720)}`;
+    mark('path',{d,fill:'none',stroke:colors[index-1],'stroke-width':2});
+  }
+  mark('line',{x1:x(cursor),x2:x(cursor),y1:6,y2:112,stroke:'#fff','stroke-dasharray':'3 4'});
+  get('cursor-value').textContent=`Cycle ${cursor} · ${(cursor/48).toFixed(2)} µs · BC ${latest[1]} / RT ${latest[2]} / sync ${latest[3]}`;
+  get('timing').textContent=trace.response_cycles!==null?`Status midpoint at ${(trace.response_cycles/48).toFixed(2)} µs`:`Timeout at ${(trace.timeout_cycles/48).toFixed(2)} µs`;
+}
+get('scenario').addEventListener('change',draw);get('cursor').addEventListener('input',draw);draw();
+</script>
+</body>
+</html>

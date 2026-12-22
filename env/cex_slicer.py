@@ -31,11 +31,10 @@ def _format_pins(pins):
     return ", ".join(f"{signal}={value}" for signal, value in sorted(pins.items()))
 
 
-def slice_formal_vcd(path):
-    """Read only the miter's scalar pins from a trusted yosys-smtbmc witness."""
-    inputs = ("rst_n", "rx_manch", "tx_bit", "tx_valid")
-    outputs = ("rx_bit", "rx_valid", "tx_manch")
-    pins = set(inputs) | {f"{side}_{pin}" for side in ("expected", "observed") for pin in outputs}
+def slice_formal_vcd(path, *, miter="codec_formal", inputs=("rst_n", "rx_manch", "tx_bit", "tx_valid"),
+                     outputs=("rx_bit", "rx_valid", "tx_manch"), expected_prefix="expected", observed_prefix="observed"):
+    """Read only the selected miter pins from a trusted formal witness."""
+    pins = set(inputs) | {f"{side}_{pin}" for side in (expected_prefix, observed_prefix) for pin in outputs}
     identifiers, scopes, values, edges, snapshots = {}, [], {}, {}, []
 
     def snapshot():
@@ -55,7 +54,7 @@ def slice_formal_vcd(path):
                 scopes.pop()
             elif fields[0] == "$var":
                 symbol, name = fields[3:5]
-                if (scopes == ["codec_formal"] and name in pins | {"clk"}) or (not scopes and name == "smt_step"):
+                if (scopes == [miter] and name in pins | {"clk"}) or (not scopes and name == "smt_step"):
                     identifiers.setdefault(symbol, []).append(name)
             elif fields[0] == "$enddefinitions":
                 break
@@ -86,11 +85,11 @@ def slice_formal_vcd(path):
     for cycle, previous, sample in pairs:
         if not set(inputs) <= previous.keys() or not pins <= sample.keys():
             continue
-        differing = [pin for pin in outputs if sample[f"expected_{pin}"] != sample[f"observed_{pin}"]]
+        differing = [pin for pin in outputs if sample[f"{expected_prefix}_{pin}"] != sample[f"{observed_prefix}_{pin}"]]
         if differing:
             rows.append({"cycle": cycle, "inputs": {pin: previous[pin] for pin in inputs},
-                         "expected": {pin: sample[f"expected_{pin}"] for pin in differing},
-                         "observed": {pin: sample[f"observed_{pin}"] for pin in differing}})
+                         "expected": {pin: sample[f"{expected_prefix}_{pin}"] for pin in differing},
+                         "observed": {pin: sample[f"{observed_prefix}_{pin}"] for pin in differing}})
             if len(rows) == MAX_FAILING_CYCLES:
                 break
     return slice_counterexample(rows)

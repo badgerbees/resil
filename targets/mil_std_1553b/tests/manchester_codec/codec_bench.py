@@ -29,11 +29,11 @@ class CodecMonitor(uvm_monitor):
     def build_phase(self):
         self.samples = uvm_analysis_port("samples", self)
 
-    async def observe(self, dut, count):
+    async def observe(self, dut, count, output_pins):
         for cycle in range(count):
             await RisingEdge(dut.clk)
             await ReadOnly()
-            outputs = {pin: int(getattr(dut, pin).value) for pin in ("tx_manch", "rx_valid", "rx_bit")}
+            outputs = {pin: int(getattr(dut, pin).value) for pin in output_pins}
             self.samples.write((cycle, outputs))
 
 
@@ -81,7 +81,8 @@ class CodecReplay(uvm_test):
             self.scoreboard.vectors = vectors
             self.scoreboard.reference = stimulus.get("reference")
             dut = cocotb.top
-            monitor = cocotb.start_soon(self.monitor.observe(dut, len(vectors)))
+            output_pins = stimulus.get("outputs", ("tx_manch", "rx_valid", "rx_bit"))
+            monitor = cocotb.start_soon(self.monitor.observe(dut, len(vectors), output_pins))
             await self.driver.replay(dut, vectors)
             await monitor
             if self.scoreboard.reference is None:
