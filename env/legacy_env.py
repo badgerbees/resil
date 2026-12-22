@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from env.verifier import FAMILIES, SPEC, verify
+from env.verifier import FAMILIES, SPEC, capture_reference, verify
 
 
 class LegacyEnv:
@@ -28,13 +28,25 @@ class LegacyEnv:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--candidate", required=True, type=Path, help="Candidate file named after its top module")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--candidate", type=Path, help="Candidate file named after its top module")
+    action.add_argument("--capture-reference", action="store_true", help="Export the trusted reference's sampled outputs")
+    parser.add_argument("--reference-trace", type=Path, help="Grade using a previously captured trace")
     parser.add_argument("--source", action="append", type=Path, default=[], help="Additional public RTL source")
     parser.add_argument("--fixture", action="append", type=Path, default=[], help="Additional passing replay fixture")
     parser.add_argument("--family", choices=FAMILIES, default="ice40", help="Yosys synthesis family")
     args = parser.parse_args()
     try:
-        result = verify(args.candidate, sources=args.source, extra_fixtures=args.fixture, family=args.family)
+        if args.capture_reference:
+            print(json.dumps(capture_reference(args.fixture), separators=(",", ":")))
+            return 0
+        reference = None
+        if args.reference_trace is not None:
+            reference = json.loads(args.reference_trace.read_text(encoding="utf-8"))
+            if not isinstance(reference, list):
+                parser.error("Reference trace must be a JSON array of samples")
+        result = verify(args.candidate, sources=args.source, extra_fixtures=args.fixture,
+                        family=args.family, reference=reference)
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2, sort_keys=True))

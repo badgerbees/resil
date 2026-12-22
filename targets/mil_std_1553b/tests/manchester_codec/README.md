@@ -20,3 +20,19 @@ The deliberate mismatch command exits 1. Its JSON contains the first five failin
 These commands are for the trusted verifier, which compiles the private oracle in its own simulation build and passes the sampled pin results to the candidate scoreboard. Agent processes receive the result JSON and approved public inputs. The trusted repository mount is private to the verification job.
 
 Additional directed passing fixtures can be supplied with `--fixture path/to/fixture.json`. Follow the sparse replay format in the public spec. The simulator runs all intervening clocks and checks the fixture expectations against the reference before grading the candidate. For a directed cocotb regression, use `codec_bench.py` as the driver, monitor, and scoreboard entry point.
+
+## Phase 3 reconstruction trial
+
+From the repository root, run the scripted end-to-end trial or opt in to a live trial.
+
+```powershell
+python -m unittest discover -s tests -v
+python run_clone.py --target mil_std_1553b --demo
+python run_clone.py --target mil_std_1553b --live
+```
+
+The demo makes no API calls. It uses public regression RTL to show a repeated failure, escalation, and a passing repair. Live mode reads `OPENAI_API_KEY` from the environment or `.env`. It reserves Standard-rate input, cache-write, and maximum output spend before submission using the local SQLite ledger in `logs/`. Keep that ledger across runs to retain the project cap. Allow one initial proposal and up to eight repairs. A repeated nonempty simulator error hash from two consecutive Sol proposals triggers one Astra attempt.
+
+Each run exports its gate results, candidate iterations, and passing RTL under `logs/runs/`. Live runs append passing or improving candidates to `logs/winning_traces.jsonl`. Scripted runs keep their example records in a separate per-run file. The oracle compiler runs in its own network-disabled container. The grading container takes the sampled reference, public test harness, and candidate. Only selected pin observations, the public interface, coverage goals, and compact comparison results reach the provider. The seeded TX fixture and the reset/recovery regression remain in the verification suite.
+
+The benchmark establishes agreement with the v1.0 protocol model for the tested cycles. Formal proof, physical FPGA timing, and chip-specific compatibility have distinct acceptance steps.

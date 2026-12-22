@@ -89,6 +89,29 @@ def _stimulus(extra_fixtures):
     return vectors, checks, bins
 
 
+def capture_reference(extra_fixtures=()):
+    """Trusted probe entry point. Export only the ordered sampled outputs of the reference."""
+    vectors, checks, _ = _stimulus(extra_fixtures)
+    with TemporaryDirectory(prefix="resil-probe-") as tmp:
+        try:
+            observed = _simulate([ORACLE], ORACLE.stem, Path(tmp) / "reference", {"vectors": vectors})["observed"]
+        except (Exception, SystemExit):
+            raise ValueError("Private reference simulation failed.") from None
+    _validate_reference(observed, vectors, checks)
+    return observed
+
+
+def _validate_reference(reference, vectors, checks):
+    if not isinstance(reference, list) or len(reference) != len(vectors) or any(
+        not isinstance(sample, dict) or set(sample) != set(OUTPUTS)
+        or any(type(value) is not int or value not in (0, 1) for value in sample.values())
+        for sample in reference
+    ):
+        raise ValueError("Reference trace does not match the public cycle and pin contract.")
+    if any(reference[cycle][pin] != value for cycle, expected in checks.items() for pin, value in expected.items()):
+        raise ValueError("Reference disagrees with a public fixture expectation.")
+
+
 def _run(args, work):
     return subprocess.run(args, cwd=work, capture_output=True, text=True, timeout=TOOL_TIMEOUT, check=False)
 
@@ -185,7 +208,7 @@ def _synthesize(sources, top, work, family, settings):
             "qor_bonus": round(20 * max(0, 1 - cost), 4)}
 
 
-def verify(candidate, *, sources=(), extra_fixtures=(), family="ice40"):
+def verify(candidate, *, sources=(), extra_fixtures=(), family="ice40", reference=None):
     """Verify one codec candidate in the trusted tool container. Gate 4 is pending."""
     paths = [Path(path).resolve(strict=True) for path in (candidate, *sources)]
     if any("oracle" in path.parts or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.sv", path.name) for path in paths):
@@ -221,14 +244,12 @@ def verify(candidate, *, sources=(), extra_fixtures=(), family="ice40"):
 
         vectors, checks, bins = _stimulus(extra_fixtures)
         try:
-            reference = _simulate([ORACLE], ORACLE.stem, work / "reference", {"vectors": vectors})["observed"]
-        except (Exception, SystemExit):
-            gates["simulation"] = {"status": "error", "diagnostics": ["Private reference simulation failed."]}
-            return result
-        if len(reference) != len(vectors) or any(
-            reference[cycle][pin] != value for cycle, expected in checks.items() for pin, value in expected.items()
-        ):
-            gates["simulation"] = {"status": "error", "diagnostics": ["Reference disagrees with a public fixture expectation."]}
+            if reference is None:
+                reference = capture_reference(extra_fixtures)
+            else:
+                _validate_reference(reference, vectors, checks)
+        except ValueError as error:
+            gates["simulation"] = {"status": "error", "diagnostics": [str(error)]}
             return result
 
         simulation_work = candidate_work / "simulation"
