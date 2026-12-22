@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 from agents.planner import build_prefix
 from agents.proposer import candidate_source, repair_request
+from agents.reporter import write_signoff
 from agents.router import BudgetExceededError, CostLedger, MaxRetriesError, OpenAITransport, ProviderError, Router, UTILITY
 from env.verifier import DEFAULT_FIXTURE, SPEC, TARGET, load_fixture
 from targets.mil_std_1553b.tests.manchester_codec.vectors import directed_scenarios
@@ -29,8 +30,9 @@ class DockerBenchmark:
                         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                         "--tmpfs", "/tmp:rw,exec", "-e", "CCACHE_DISABLE=1", "-e", "PYTHONDONTWRITEBYTECODE=1"]
         self.image = image
-        self.mounts = [ROOT / "env", SPEC, TESTS / "codec_bench.py", TESTS / "vectors.py"]
+        self.mounts = [ROOT / "env", SPEC, TESTS / "codec_bench.py", TESTS / "vectors.py", TESTS / "formal"]
         self.reference = work / "reference.json"
+        self.formal_model = work / "reference.il"
         self.source = work / f"{BLOCK}.sv"
 
     def _run(self, mounts, args):
@@ -55,10 +57,12 @@ class DockerBenchmark:
     def capture(self):
         private = TARGET / "oracle" / BLOCK
         parent = f"/workspace/{private.relative_to(ROOT).as_posix()}"
-        reference = self._run([*self._public_mounts(), (private, parent)], ["--capture-reference"])
+        evidence = self._run([*self._public_mounts(), (private, parent)], ["--capture-reference", "--include-formal-model"])
+        reference = evidence["samples"]
         if not isinstance(reference, list) or not reference:
             raise RuntimeError("Reference probe did not return pin samples")
         self.reference.write_text(json.dumps(reference, separators=(",", ":")), encoding="utf-8")
+        self.formal_model.write_text(evidence["formal_model"], encoding="utf-8")
         first, _ = load_fixture(DEFAULT_FIXTURE)
         examples = [("tx_one", first)]
         for name, vectors, _ in directed_scenarios():
@@ -82,8 +86,9 @@ class DockerBenchmark:
     def evaluate(self, source):
         self.source.write_text(source, encoding="utf-8")
         return self._run([*self._public_mounts(), (self.source, f"/candidate/{BLOCK}.sv"),
-                          (self.reference, "/evidence/reference.json")],
-                         ["--candidate", f"/candidate/{BLOCK}.sv", "--reference-trace", "/evidence/reference.json"])
+                          (self.reference, "/evidence/reference.json"), (self.formal_model, "/evidence/reference.il")],
+                         ["--candidate", f"/candidate/{BLOCK}.sv", "--reference-trace", "/evidence/reference.json",
+                          "--formal-model", "/evidence/reference.il"])
 
 
 class ScriptedTransport:
@@ -147,7 +152,7 @@ def _rejected(error):
             "validation_error": str(error),
             "gates": {"lint": {"status": "skipped"},
                       "simulation": {"status": "skipped"}, "coverage": {"status": "skipped"},
-                      "formal": {"status": "pending"}, "synthesis": {"status": "skipped"}}}
+                      "formal": {"status": "skipped"}, "synthesis": {"status": "skipped"}}}
 
 
 def run(args):
@@ -199,6 +204,8 @@ def run(args):
                         "error_hash": result["error_hash"],
                     })
                     summary["best_iteration"] = iteration
+                    write_signoff(destination / "signoff.md", result, source.encode("utf-8"),
+                                  cost_usd=0.0 if args.demo else ledger.run_total(run_id))
                 if result["status"] == "pass":
                     summary["status"] = "pass"
                     (destination / f"{BLOCK}.sv").write_text(source, encoding="utf-8")
