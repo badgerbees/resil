@@ -52,7 +52,13 @@ def agent(run_id, target, mode):
     if not dsn:
         yield None
         return
-    import sentry_sdk
+    try:
+        import sentry_sdk
+    except ModuleNotFoundError as error:
+        if error.name != "sentry_sdk":
+            raise
+        raise RuntimeError("SENTRY_DSN is set. Install the optional SDK with "
+                           "python -m pip install -r requirements-sentry.txt.") from None
 
     if not sentry_sdk.is_initialized():
         sentry_sdk.init(

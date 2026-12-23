@@ -1,6 +1,10 @@
 import json
 import unittest
+from importlib.util import find_spec
 from unittest.mock import patch
+
+if find_spec("sentry_sdk") is None:
+    raise unittest.SkipTest("Install requirements-sentry.txt to run the Sentry tests")
 
 import sentry_sdk
 from sentry_sdk.transport import Transport
