@@ -1,10 +1,10 @@
 # OpenClaw ReSil Lab
 
-This standalone OpenClaw plugin queues ReSil work, starts its worker as a Gateway service, and reports the results from the existing deterministic verifier. The package leaves both the OpenClaw checkout and ReSil's grading and routing code untouched.
+The optional ReSil lab runs jobs through an NVIDIA OpenShell sandbox. You can run it from a terminal or add OpenClaw for chat and background execution. Both entry points use ReSil's existing verifier and budget rules. For the base Docker workflow, see the [ReSil quick start](../README.md#quick-start).
 
-## Setup
+## 1. Set up the OpenShell lab
 
-Use a supported, security-patched Node release, an OpenClaw distribution with plugin services, Python 3.11+, and Docker Desktop in Linux-container mode on x86-64. The lab uses the existing `resil:phase1` image. NVIDIA OpenShell runs the blind candidate build and the separate, provider-attached model request. The existing trusted ReSil grader issues all five gate verdicts with networking disabled.
+Use Python 3.11+, Docker Desktop in Linux-container mode on x86-64, and the `resil:phase1` image from the [base quick start](../README.md#quick-start).
 
 From the ReSil repository root in PowerShell:
 
@@ -13,10 +13,22 @@ docker image inspect resil:phase1
 & ./openclaw_integration/sandbox/setup_openshell.ps1
 docker compose -f openclaw_integration/sandbox/openshell.compose.yaml logs gateway
 # After the Gateway reports "Gateway listener bound":
-python -m openclaw_integration.lab prepare-broker
 python -m openclaw_integration.lab prove-policy
-python -m pip install -r openclaw_integration/requirements.txt
 $env:RESIL_LAB_STATE = Join-Path $PWD.Path 'openclaw_integration/.state'
+python -m openclaw_integration.lab run z80_slice offline
+python -m openclaw_integration.lab worker
+python -m openclaw_integration.lab status
+```
+
+The installer checksum-verifies OpenShell and its policy prover at version 0.1.12. The gateway listens locally on port 17688. It has access to the Docker socket. Candidate sandboxes have neither a Docker socket nor a host repository mount. [NVIDIA OpenShell container deployment](https://docs.nvidia.com/openshell/v0.1.12/how-it-works/gateways/container-deployment)
+
+For live jobs, first configure `OPENAI_API_KEY` on the host as described in the [base quick start](../README.md#quick-start), then run `python -m openclaw_integration.lab prepare-broker` once. Use `live` in place of `offline` when you queue the target. The broker attaches credentials only to the approved model request. The separate verifier runs with networking disabled.
+
+## 2. Add OpenClaw chat (optional)
+
+Use a supported Node release and an OpenClaw distribution with plugin services. From the same PowerShell session:
+
+```powershell
 openclaw plugins install --link (Resolve-Path openclaw_integration).Path
 openclaw plugins enable resil-lab
 openclaw config set plugins.entries.resil-lab.config.repo $PWD.Path
@@ -25,9 +37,7 @@ openclaw plugins inspect resil-lab --runtime --json
 openclaw gateway run
 ```
 
-Wait for the OpenShell logs to show `Gateway listener bound` on port 17688. The installer checksum-verifies the official Linux CLI and the separately published `openshell-prover` archive, both at 0.1.12. It runs matching OpenShell Gateway, supervisor, and sandbox images through Docker Desktop. The local OpenShell control plane listens on loopback and is for a trusted single-user machine. The Gateway service has the Docker socket. Individual sandbox workloads have no Docker socket or host repository mount. [NVIDIA OpenShell container deployment](https://docs.nvidia.com/openshell/v0.1.12/how-it-works/gateways/container-deployment)
-
-The OpenClaw Gateway process needs access to Docker and Python. For an existing background service, set the plugin config keys `repo`, `state`, and optionally `python` to absolute paths. Restart the Gateway after installing. Use a dedicated lab agent with only the optional `resil_intake` tool enabled for intake. The proposal worker calls the shared ReSil router with public contracts and curated memory. It never delegates proposal generation to a general-purpose agent with host tools.
+The OpenClaw Gateway needs access to Docker and Python. Set `repo`, `state`, and optionally `python` to absolute paths for an existing service, then restart it. If the chat composer asks you to choose a model, configure one in OpenClaw's Models settings. ReSil's live jobs use the separate broker configuration above.
 
 ## 30-second OpenShell policy demo
 
@@ -68,7 +78,7 @@ Install the host dependencies from the ReSil checkout. With Docker and the OpenS
 gateway running and the OpenAI broker already configured, run:
 
 ```powershell
-python -m pip install -r requirements.txt -r openclaw_integration/requirements.txt
+python -m pip install -r requirements-sentry.txt
 $env:SENTRY_DSN = Read-Host 'Sentry DSN'
 $env:SENTRY_ENVIRONMENT = 'resil-demo'
 $env:RESIL_LAB_STATE = Join-Path $env:TEMP ('resil-sentry-' + [guid]::NewGuid().ToString('N'))
@@ -93,9 +103,9 @@ Candidate and verifier containers keep their existing network restrictions.
 
 ## 90-second demo
 
-1. In an authorized Gateway chat, send `/resil run z80_slice live`. The reply carries the run ID. The same action works via `openclaw gateway call resil.run --params '{"target":"z80_slice","mode":"live"}'`.
-2. In a terminal at the ReSil root, stream recorded gate transitions with `python -m openclaw_integration.lab watch <run-id>`. In chat, `/resil status <run-id>` shows the current gate matrix, memory retrieval, boundary audit and ledger spend. A Gateway client can poll `resil.status`.
-3. Send `/resil digest <run-id>`. Open the local sign-off and viewer links. The files live under `RESIL_LAB_STATE/runs/<run-id>/` alongside `boundary.json` and passing RTL. For clients without access to host file links, open the files on the Gateway machine.
+1. In an authorized Gateway chat, send `/resil run z80_slice live`. The reply carries the run ID.
+2. In chat, `/resil status <run-id>` shows gate progress, boundary checks and API spend. To stream gate transitions from a terminal instead, run `python -m openclaw_integration.lab watch <run-id>`.
+3. Once the run passes, send `/resil status <run-id>` again and open **Open verification viewer**. The files live under `RESIL_LAB_STATE/runs/<run-id>/` alongside `boundary.json` and passing RTL. For clients without access to host file links, open the files on the Gateway machine.
 4. Verify the receipt with `python -m openclaw_integration.verify_demo <run-id>`. It checks the native policy proof and denial logs, broker receipts, candidate credential absence, all five gates, API spend, and the output artifacts.
 
 The Gateway queues immediately. The terminal feed streams each recorded transition. Chat shows a snapshot when asked. For recording, run once before filming and keep the completed receipt available. Elapsed verification time depends on Docker, solver, and API latency.
@@ -103,18 +113,18 @@ The Gateway queues immediately. The terminal feed streams each recorded transiti
 The terminal-only demo uses the same Gateway service:
 
 ```powershell
-$queued = openclaw gateway call resil.run --params '{"target":"z80_slice","mode":"live"}' --json | ConvertFrom-Json
-$runId = [regex]::Match($queued.text, '\[([0-9a-f]{16})\]').Groups[1].Value
+$queued = openclaw gateway call resil.run --admin --params '{"target":"z80_slice","mode":"live"}' --json | ConvertFrom-Json
+$runId = [regex]::Match($queued.text, '(?m)^Run `([0-9a-f]{16})`').Groups[1].Value
 if (!$runId) { throw 'Gateway did not return a ReSil run ID' }
 python -m openclaw_integration.lab watch $runId
 python -m openclaw_integration.verify_demo $runId
-python -m openclaw_integration.lab digest $runId
+python -m openclaw_integration.lab status $runId
 ```
 
 
 ## Intake and trust boundary
 
-Put a public PDF, TXT, or Markdown file in `RESIL_LAB_STATE/inbox/`. Enable the optional `resil_intake` tool for the dedicated agent and ask its matching skill to draft a target. The deterministic tool also works directly:
+For PDF intake, install `python -m pip install -r openclaw_integration/requirements.txt`. Put a public PDF, TXT, or Markdown file in `RESIL_LAB_STATE/inbox/`. Enable the optional `resil_intake` tool for the dedicated OpenClaw agent and ask its matching skill to draft a target. The tool also works directly:
 
 ```powershell
 python -m openclaw_integration.lab intake example_chip --file example.txt
