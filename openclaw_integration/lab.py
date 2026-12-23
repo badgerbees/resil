@@ -1,0 +1,329 @@
+"""Durable ReSil job runner used by the OpenClaw gateway service."""
+
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = Path(os.getenv("RESIL_REPO", HERE.parent)).resolve()
+STATE = Path(os.getenv("RESIL_LAB_STATE", HERE / ".state")).resolve()
+sys.path.insert(0, str(ROOT))
+
+from openclaw_integration import boundary, intake, memory  # noqa: E402
+from agents.proposer import candidate_source  # noqa: E402
+from agents.router import BudgetExceededError, CostLedger, OpenAITransport, Router  # noqa: E402
+from run_clone import _api_key, _append_win, _metrics, _rejected, _utc_now  # noqa: E402
+
+GATES = ("lint", "simulation", "coverage", "formal", "synthesis")
+TARGETS = {
+    "z80_slice": ("z80_alu", "z80_regs", "z80_decoder"),
+    "arinc_429": ("arinc429_tx", "arinc429_rx_parity"),
+    "mil_std_1553b": ("manchester_codec", "word_framer_parity", "csr_regfile", "bc_rt_fsm", "mil_std_1553b_top"),
+}
+
+
+def database(path):
+    STATE.mkdir(parents=True, exist_ok=True)
+    return sqlite3.connect(STATE / path, timeout=10)
+
+
+def store():
+    conn = database("jobs.sqlite3")
+    conn.execute("CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, data TEXT NOT NULL)")
+    return conn
+
+
+def save(conn, job):
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO jobs VALUES (?, ?)", (job["id"], json.dumps(job)))
+
+
+def enqueue(conn, target, mode):
+    if target not in TARGETS and not (STATE / "drafts" / intake.slug(target) / "spec/ports.json").is_file():
+        raise ValueError("Unknown target")
+    if target == "mil_std_1553b" and mode == "live":
+        raise ValueError("Use offline for the integrated MIL controller. Live adapters are available for Z80 and ARINC.")
+    status = "queued" if target in TARGETS else "needs_reference"
+    job = {"id": uuid4().hex[:16], "target": target, "mode": mode, "status": status,
+           "blocks": {name: {"gates": dict.fromkeys(GATES, "pending"), "status": "queued", "attempts": []}
+                      for name in TARGETS.get(target, ())}, "spent": 0}
+    save(conn, job)
+    return job
+
+
+def read_jobs(conn):
+    return [json.loads(row[0]) for row in conn.execute("SELECT data FROM jobs ORDER BY rowid DESC")]
+
+
+def public_prompt(target, block, lessons):
+    spec = ROOT / "targets" / target / "spec"
+    docs = [(spec / name).read_text(encoding="utf-8") for name in ("port_spec.md", "ports.json")]
+    return (f"Write one synthesizable SystemVerilog module named {block} for the exact public port contract. "
+            "Return only source. Use syntax compatible with Verilator -Wall and Yosys read_verilog -sv.\n\n"
+            + "\n\n".join([*docs, *lessons]))
+
+
+def compare(conn, job, block, candidate=None, bundle=None):
+    row = job["blocks"][block]
+
+    def update(message):
+        if "gates" in message:
+            matrix = message["gates"]
+            if not any(value in ("fail", "error") for value in matrix.values()):
+                pending = [gate for gate in GATES if matrix[gate] == "skipped"]
+                matrix = {**matrix, **dict.fromkeys(pending, "pending")}
+                if pending:
+                    matrix[pending[0]] = "running"
+            changes = {gate: value for gate, value in matrix.items() if row["gates"].get(gate) != value}
+            row["gates"] = matrix
+            if changes:
+                job.setdefault("events", []).append({"block": block, "changes": changes})
+            save(conn, job)
+
+    return boundary.grade(ROOT, HERE, job["target"], block, candidate, bundle, update)
+
+
+def process_block(conn, job, block, ledger, output):
+    row = job["blocks"][block]
+    row["status"] = "running"
+    if "memory" not in row:
+        row["memory"] = memory.recall(STATE / "resil-memory", job["target"], block)
+    save(conn, job)
+    if job["mode"] == "offline":
+        grade = compare(conn, job, block)
+    else:
+        router = Router(OpenAITransport(_api_key()), ledger, job["id"], block)
+        static = public_prompt(job["target"], block, row["memory"])
+        for event in row["attempts"]:
+            router.proposals += 1
+            router.record_failure(event["model"], event["error_hash"])
+        with TemporaryDirectory(prefix="resil-lab-worker-") as folder:
+            scratch = Path(folder)
+            bundle = scratch / "reference.json"
+            boundary.capture(ROOT, HERE, job["target"], block, bundle)
+            while len(row["attempts"]) < 4:
+                previous = row["attempts"][-1] if row["attempts"] else None
+                if "proposal" not in row:
+                    evidence = "Implement the initial candidate."
+                    if previous:
+                        prior = previous["grade"]
+                        failed = {name: value for name, value in prior["gates"].items()
+                                  if value["status"] in ("error", "fail")}
+                        evidence = (f"Repair your last candidate:\n{previous['source']}\n"
+                                    f"Failing gates: {json.dumps(failed)}\n"
+                                    f"{prior.get('trace_diff') or ''}\nError hash: {prior.get('error_hash')}")
+                    row["gates"] = dict.fromkeys(GATES, "pending")
+                    save(conn, job)
+                    completion = router.propose(static, evidence)
+                    row["proposal"] = {"text": completion.text, "model": completion.model, "cost": completion.cost_usd}
+                    job["spent"] = ledger.run_total(job["id"])
+                    save(conn, job)
+                proposal = row["proposal"]
+                try:
+                    source = candidate_source(proposal["text"])
+                except ValueError as error:
+                    source, grade = None, _rejected(error)
+                else:
+                    candidate = scratch / f"{block}.sv"
+                    candidate.write_text(source, encoding="utf-8")
+                    grade = compare(conn, job, block, candidate, bundle)
+                score = grade.get("reward")
+                best = max((e["grade"]["reward"] for e in row["attempts"] if e["grade"]["reward"] is not None),
+                           default=float("-inf"))
+                if score is not None and (score > best or passed(grade)):
+                    journal = STATE / "winning_traces.jsonl"
+                    record = {
+                        "timestamp": _utc_now().isoformat(), "run_id": job["id"], "target_name": job["target"],
+                        "subblock_name": block, "iteration": len(row["attempts"]), "mode": "live",
+                        "model_used": proposal["model"], "cost_usd": proposal["cost"], "repair_sv": source,
+                        "failing_sv": previous["source"] if previous else None,
+                        "trace_diff": previous["grade"].get("trace_diff") if previous else None,
+                        "error_hash": grade.get("error_hash"), "metrics": _metrics(grade),
+                    }
+                    same_attempt = lambda old: (old["run_id"], old["subblock_name"], old["iteration"]) == (
+                        record["run_id"], record["subblock_name"], record["iteration"])
+                    if not journal.exists() or not any(same_attempt(json.loads(line))
+                                                       for line in journal.read_text(encoding="utf-8").splitlines()):
+                        _append_win(ledger, journal, record)
+                row["attempts"].append({"model": proposal["model"], "source": source, "grade": grade,
+                                        "error_hash": grade.get("error_hash")})
+                row.pop("proposal")
+                if passed(grade):
+                    (output / f"{block}.sv").write_text(source, encoding="utf-8")
+                if passed(grade) or grade["gates"]["coverage"]["status"] == "fail":
+                    break
+                router.record_failure(proposal["model"], grade.get("error_hash"))
+                save(conn, job)
+            else:
+                grade = row["attempts"][-1]["grade"]
+    row["status"] = "pass" if passed(grade) else "fail"
+    row["gates"] = {name: gate["status"] for name, gate in grade["gates"].items()}
+    row["result"] = grade
+    save(conn, job)
+
+
+def passed(grade):
+    return all(grade["gates"].get(name, {}).get("status") == "pass" for name in GATES)
+
+
+def worker(conn):
+    with closing(database("worker.sqlite3")) as lock:
+        lock.execute("PRAGMA busy_timeout=0")
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as error:
+            if "locked" in str(error):
+                return
+            raise
+        job = next((entry for entry in reversed(read_jobs(conn)) if entry["status"] in ("queued", "running")), None)
+        if job is None:
+            return
+        job["status"] = "running"
+        save(conn, job)
+        output = STATE / "runs" / job["id"]
+        output.mkdir(parents=True, exist_ok=True)
+        ledger = CostLedger(ROOT / "logs/api-budget.sqlite3")
+        try:
+            if not job.get("boundary"):
+                job["boundary"] = boundary.probe(ROOT, output, job["target"])
+                save(conn, job)
+            memory.update(ROOT, STATE / "resil-memory")
+            for block, row in job["blocks"].items():
+                if row["status"] in ("pass", "fail"):
+                    continue
+                process_block(conn, job, block, ledger, output)
+            memory.update(ROOT, STATE / "resil-memory")
+            job["status"] = "pass" if all(row["status"] == "pass" for row in job["blocks"].values()) else "fail"
+        except BudgetExceededError as error:
+            job["status"] = "paused_budget"
+            job["reason"] = f"{error}. Operator approval is required to revisit the budget. The configured hard caps still apply."
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
+            job["status"] = "error"
+            job["reason"] = str(error)
+        finally:
+            job["spent"] = ledger.run_total(job["id"])
+            ledger.close()
+            save(conn, job)
+        digest(job, output)
+
+
+def status(job):
+    cost = f"${job['spent']:.5f}"
+    if job.get("reserved"):
+        cost += f" settled + ${job['reserved']:.5f} reserved"
+    lines = [f"ReSil {job['target']} [{job['id']}] · {job['status']} · {job['mode']} · {cost}"]
+    lines += [f"{name}  " + " | ".join(f"{gate}={value}" for gate, value in row["gates"].items())
+              for name, row in job["blocks"].items()]
+    if job.get("boundary"):
+        lines.append("Oracle read/list blocked and audited")
+    recalled = [name for name, row in job["blocks"].items() if row.get("memory")]
+    if recalled:
+        lines.append("Memory retrieved for " + ", ".join(recalled))
+    if job.get("reason"):
+        lines.append(job["reason"])
+    return "\n".join(lines)
+
+
+def refresh_cost(job):
+    path = ROOT / "logs/api-budget.sqlite3"
+    if path.is_file() and job["mode"] == "live":
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as ledger:
+            settled, reserved = ledger.execute("""
+                SELECT COALESCE(SUM(CASE WHEN settled THEN amount END), 0),
+                       COALESCE(SUM(CASE WHEN NOT settled THEN amount END), 0)
+                FROM calls WHERE run = ?
+            """, (job["id"],)).fetchone()
+        job["spent"], job["reserved"] = settled / 1_000_000_000, reserved / 1_000_000_000
+
+
+def digest(job, output):
+    from html import escape
+    lines = [f"# ReSil Lab run {job['id']}", "", status(job), "", "## Retrieved memory"]
+    for block, row in job["blocks"].items():
+        mapped = row.get("result", {}).get("gates", {}).get("synthesis", {})
+        if mapped.get("status") == "pass":
+            lines.extend(["", f"{block} · {mapped['luts']} LUT / {mapped['ffs']} FF"])
+        for note in row.get("memory", []):
+            lines += ["", f"### {block}", "", note.strip()]
+    report = "\n".join(lines) + "\n"
+    signoff, viewer = output / "signoff.md", output / "viewer.html"
+    signoff.write_text(report, encoding="utf-8")
+    viewer.write_text("<!doctype html><meta charset=utf-8><title>ReSil Lab</title>"
+                      "<style>body{max-width:75rem;margin:3rem auto;font:1rem system-ui}pre{white-space:pre-wrap}</style>"
+                      f"<h1>ReSil Lab</h1><pre>{escape(report)}</pre>", encoding="utf-8")
+    return f"{status(job)}\n[Sign-off]({signoff.as_uri()}) · [Viewer]({viewer.as_uri()})"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("run")
+    run.add_argument("target")
+    run.add_argument("mode", choices=("live", "offline"))
+    for name in ("status", "digest", "resume", "watch"):
+        p = sub.add_parser(name)
+        p.add_argument("id", nargs="?")
+    sub.add_parser("worker")
+    ing = sub.add_parser("intake")
+    ing.add_argument("target")
+    ing.add_argument("--part")
+    ing.add_argument("--file")
+    args = parser.parse_args()
+    if args.command == "intake":
+        print(intake.draft(STATE, args.target, args.part, args.file))
+        return
+    with closing(store()) as conn:
+        if args.command == "worker":
+            worker(conn)
+        elif args.command == "run":
+            print(status(enqueue(conn, args.target, args.mode)))
+        else:
+            job = next((entry for entry in read_jobs(conn) if args.id in (None, entry["id"])), None)
+            if job is None:
+                print("No matching ReSil run")
+            elif args.command == "resume":
+                if not args.id or job["status"] != "paused_budget":
+                    raise ValueError("Select a paused-budget run ID")
+                job["status"] = "queued"
+                job.pop("reason", None)
+                save(conn, job)
+                print("Operator reviewed the pause. Requeued under the original budget caps.")
+            elif args.command == "watch":
+                from time import sleep
+                previous = None
+                seen = 0
+                while True:
+                    job = next(entry for entry in read_jobs(conn) if entry["id"] == job["id"])
+                    refresh_cost(job)
+                    events = job.get("events", [])
+                    for event in events[seen:]:
+                        changes = ", ".join(f"{name}={value}" for name, value in event["changes"].items())
+                        print(f"{event['block']} {changes}", flush=True)
+                    seen = len(events)
+                    current = status(job)
+                    if current != previous:
+                        print(current, flush=True)
+                        previous = current
+                    if job["status"] not in ("queued", "running"):
+                        break
+                    sleep(0.5)
+            elif args.command == "status" or job["status"] in ("queued", "running", "needs_reference"):
+                refresh_cost(job)
+                print(status(job))
+            else:
+                print(digest(job, STATE / "runs" / job["id"]))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, RuntimeError, OSError) as error:
+        sys.exit(str(error))

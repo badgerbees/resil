@@ -1,0 +1,7 @@
+{
+  "deny": ["targets/*/oracle/**"],
+  "read": ["/agent/spec"],
+  "write": ["/agent/candidate"],
+  "network": "none",
+  "user": "65534:65534"
+}

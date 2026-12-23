@@ -1,0 +1,30 @@
+{
+  "id": "resil-lab",
+  "name": "ReSil Lab",
+  "description": "Durable clean-room reconstruction jobs",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": ["resil_intake"]
+  },
+  "commandAliases": [{ "name": "resil" }],
+  "skills": [
+    "./skills"
+  ],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "python": {
+        "type": "string"
+      },
+      "repo": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  }
+}

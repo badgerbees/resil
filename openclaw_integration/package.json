@@ -1,0 +1,14 @@
+{
+  "name": "resil-lab",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "openclaw": {
+    "extensions": [
+      "./index.js"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.8.1"
+    }
+  }
+}
