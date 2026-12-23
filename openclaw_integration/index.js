@@ -38,12 +38,14 @@ export default {
   register(api) {
     const config = api.pluginConfig ?? {};
     const env = { ...process.env, PYTHONUTF8: "1" };
-    if (config.repo) env.RESIL_REPO = config.repo;
+    const repo = config.repo ?? env.RESIL_REPO;
+    if (repo) env.RESIL_REPO = repo;
+    const worker = join(repo ? join(repo, "openclaw_integration") : here, "lab.py");
     if (config.state) env.RESIL_LAB_STATE = config.state;
     const python = config.python ?? (process.platform === "win32" ? "python" : "python3");
     const call = async (args, signal) => {
       try {
-        const { stdout } = await execute(python, [join(here, "lab.py"), ...args],
+        const { stdout } = await execute(python, [worker, ...args],
           { env, windowsHide: true, timeout: args[0] === "worker" ? 0 : 90_000, signal });
         return stdout.trim();
       } catch (error) {

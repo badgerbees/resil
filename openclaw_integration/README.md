@@ -4,21 +4,47 @@ This standalone OpenClaw plugin queues ReSil work, starts its worker as a Gatewa
 
 ## Setup
 
-Use a supported, security-patched Node release, an OpenClaw distribution with plugin services, Python 3.11+, and Docker Desktop in Linux-container mode. The lab uses the existing `resil:phase1` image and reads the live provider key through the existing ReSil configuration. Both baseline and generated RTL are graded with networking disabled.
+Use a supported, security-patched Node release, an OpenClaw distribution with plugin services, Python 3.11+, and Docker Desktop in Linux-container mode on x86-64. The lab uses the existing `resil:phase1` image and reads the live provider key through the existing ReSil configuration. NVIDIA OpenShell runs the blind candidate build. The existing trusted ReSil grader issues all five gate verdicts with networking disabled.
 
 From the ReSil repository root in PowerShell:
 
 ```powershell
 docker image inspect resil:phase1
+& ./openclaw_integration/sandbox/setup_openshell.ps1
+docker compose -f openclaw_integration/sandbox/openshell.compose.yaml logs gateway
 python -m pip install -r openclaw_integration/requirements.txt
 $env:RESIL_LAB_STATE = Join-Path $PWD.Path 'openclaw_integration/.state'
 openclaw plugins install --link (Resolve-Path openclaw_integration).Path
 openclaw plugins enable resil-lab
+openclaw config set plugins.entries.resil-lab.config.repo $PWD.Path
+openclaw config set plugins.entries.resil-lab.config.state $env:RESIL_LAB_STATE
 openclaw plugins inspect resil-lab --runtime --json
 openclaw gateway run
 ```
 
-The Gateway process needs access to Docker and Python. For an existing background service, set the plugin config keys `repo`, `state`, and optionally `python` to absolute paths. Restart the Gateway after installing. Use a dedicated lab agent with only the optional `resil_intake` tool enabled for intake. The proposal worker calls the shared ReSil router with public contracts and curated memory. It never delegates proposal generation to a general-purpose agent with host tools.
+Wait for the OpenShell logs to show `Gateway listener bound` on port 17688. The installer downloads and checksum-verifies the official Linux CLI and runs matching OpenShell 0.1.12 Gateway, supervisor, and sandbox images through Docker Desktop. The local OpenShell control plane listens on loopback and is for a trusted single-user machine. The Gateway service has the Docker socket. Individual sandbox workloads have no Docker socket or host repository mount. [NVIDIA OpenShell container deployment](https://docs.nvidia.com/openshell/v0.1.12/how-it-works/gateways/container-deployment)
+
+The OpenClaw Gateway process needs access to Docker and Python. For an existing background service, set the plugin config keys `repo`, `state`, and optionally `python` to absolute paths. Restart the Gateway after installing. Use a dedicated lab agent with only the optional `resil_intake` tool enabled for intake. The proposal worker calls the shared ReSil router with public contracts and curated memory. It never delegates proposal generation to a general-purpose agent with host tools.
+
+## 30-second OpenShell policy demo
+
+Run once after the Gateway listener is ready. Warm the images before recording.
+
+```powershell
+python -m openclaw_integration.lab probe z80_slice
+```
+
+The command prints the OpenShell sandbox name, the kernel denial for each oracle operation, and the evidence directory. Open `boundary.json` for syscall results or `openshell-probe.log` for OpenShell output. The denial test uses a deliberately readable synthetic file at the oracle path so a missing file cannot pass the test.
+
+Live smoke run `fd0dd21d0562459d` used OpenShell sandbox `resil-p-35b1922f0f` for its boundary audit. The workload received `Permission denied (errno 13)` on read, list, and write. The OpenShell OCSF log recorded an active policy and `transparent_tcp_policy_denied` for the outbound probe. Each live Z80 candidate ran Verilator in its own OpenShell sandbox. All three blocks passed all five trusted ReSil gates for $0.02827.
+
+The wrapper runs these OpenShell commands through the Linux CLI container. It prepares the image label, workload, and policy path automatically:
+
+```text
+openshell sandbox create --name NAME --from IMAGE --no-tty --no-auto-providers --timeout 60 --policy /client/policy.yaml --gateway-endpoint http://127.0.0.1:17688 --color never -- /opt/resil-venv/bin/python /lab/runner/workload.py probe z80_slice z80_alu
+openshell logs --source sandbox NAME --gateway-endpoint http://127.0.0.1:17688 --color never
+openshell sandbox delete NAME --gateway-endpoint http://127.0.0.1:17688 --color never
+```
 
 ## 90-second demo
 
@@ -40,7 +66,6 @@ python -m openclaw_integration.verify_demo $runId
 python -m openclaw_integration.lab digest $runId
 ```
 
-The integration smoke queued live run `5e6c5fa4b94d4a79` through the OpenClaw Gateway. All three Z80 blocks passed all five gates for $0.02791. The boundary audit recorded blocked oracle read and list requests, and the digest included the Yosys packed-array lesson for the register bank. Offline checks also passed for Z80, ARINC 429, and MIL-STD-1553B.
 
 ## Intake and trust boundary
 
@@ -53,7 +78,7 @@ python -m openclaw_integration.lab intake z84c00_draft --part Z84C00
 
 The catalog currently includes Z80 and Z84C00 public documentation. For other parts, stage the manufacturer's datasheet. Pin extraction uses line-oriented tables. Clock/reset, protocol, and timing excerpts retain page provenance and need review. Scanned images require OCR before intake. Draft jobs remain `needs_reference` until an engineer provisions independent vectors, coverage and a trusted verifier adapter.
 
-The JSON-subset YAML policy is consumed by the lab's Docker guard. A non-root probe has no network, Docker socket, or repository mount. It can read the public spec and write only to its temporary output bind mount, alongside normal temporary container storage. Kernel namespace enforcement makes the private path inaccessible, and the worker records actual read and list failures. Oracle capture runs separately. The generated candidate is graded offline against captured outputs and compiled reference evidence. The provider receives neither private artifact. This boundary is for the lab proposal and verification path. Use OpenClaw's per-agent tool restrictions for unrelated agents that have host access.
+The OpenShell YAML policy enables hard-required Landlock and grants direct access to public specs and the candidate directory. Paths outside the allowlist are denied. Every oracle directory and its parent are excluded. An empty network policy blocks sandbox egress. The model call runs through the trusted host router, so the sandbox needs no LLM endpoint or provider credentials. The live worker copies each candidate into its writable sandbox output directory, runs Verilator there, then hands that candidate to the trusted grader. Separate network-disabled reference capture produces samples and compiled evidence solely for the grader. Use OpenClaw's per-agent tool restrictions for unrelated agents that have host access. [NVIDIA OpenShell policy schema](https://docs.nvidia.com/openshell/v0.1.12/how-it-works/policies/schema)
 
 ## Workflow and scope
 

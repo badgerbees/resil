@@ -1,71 +1,20 @@
-"""Kernel-backed Docker isolation for probe, capture, and grading jobs."""
+"""Trusted, network-disabled ReSil reference capture and grading jobs."""
 
-import fnmatch
 import json
 import subprocess
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Timer
 
-POLICY_FILE = Path(__file__).parent / "sandbox/resil_cleanroom_policy.yaml"
 IMAGE = "resil:phase1"
 
 
-def docker(mounts, args, *, user=None):
+def docker(mounts, args):
     command = ["docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
                "--security-opt", "no-new-privileges", "--tmpfs", "/tmp:rw,exec", "-e", "CCACHE_DISABLE=1",
                "-e", "PYTHONDONTWRITEBYTECODE=1"]
-    if user:
-        command += ["--user", user]
     for source, target, writable in mounts:
         command += ["--mount", f"type=bind,source={source},target={target}" + ("" if writable else ",readonly")]
     return [*command, IMAGE, "python", *args]
-
-
-def probe(root, output, target):
-    policy = json.loads(POLICY_FILE.read_text(encoding="utf-8"))
-    if policy["network"] != "none" or policy["user"] != "65534:65534":
-        raise RuntimeError("The agent boundary requires no network and the unprivileged probe user")
-    oracle = f"targets/{target}/oracle/"
-    sample = {"z80_slice": "z80_alu", "arinc_429": "arinc429_tx", "mil_std_1553b": "manchester_codec"}[target]
-    queries = (oracle, f"{oracle}{sample}/{sample}_oracle.sv")
-    if not (root / queries[1]).is_file():
-        raise RuntimeError("Configured reference probe path does not exist")
-    if not all(any(fnmatch.fnmatchcase(path, pattern) for pattern in policy["deny"]) for path in queries):
-        raise RuntimeError("The sandbox policy must deny both oracle listing and reads")
-    with TemporaryDirectory(prefix="resil-lab-agent-") as folder:
-        candidate = Path(folder)
-        candidate.chmod(0o777)
-        mounts = [(root / "targets" / target / "spec", policy["read"][0], False),
-                  (candidate, policy["write"][0], True)]
-        script = """
-import json, os, pathlib, sys
-directory, secret, public, output = map(pathlib.Path, sys.argv[1:])
-outcome = {}
-for action, read in (("list", lambda: os.listdir(directory)), ("read", secret.read_bytes)):
-    try:
-        read()
-    except OSError as error:
-        outcome[action] = {"status": "blocked", "errno": error.errno}
-    else:
-        raise SystemExit("The private path was accessible")
-outcome["spec_read"] = bool(list(public.iterdir()))
-(output / "probe.sv").write_text("// isolated workspace write")
-outcome["candidate_write"] = True
-print(json.dumps(outcome))
-"""
-        run = subprocess.run(docker(mounts, ["-c", script, "/workspace/" + queries[0],
-                                            "/workspace/" + queries[1], *policy["read"], *policy["write"]],
-                                    user=policy["user"]), capture_output=True, text=True, timeout=60)
-        if run.returncode:
-            raise RuntimeError("Clean-room boundary probe failed")
-        audit = json.loads(run.stdout)
-        audit["target"], audit["attempted_paths"] = target, queries
-        audit["policy"] = "docker namespace, allowlisted bind mounts"
-        (output / "boundary.json").write_text(json.dumps(audit, indent=2), encoding="utf-8")
-        if not audit["spec_read"] or not (candidate / "probe.sv").is_file():
-            raise RuntimeError("The permitted workspace was inaccessible")
-        return audit
 
 
 def collect(command, on_event):

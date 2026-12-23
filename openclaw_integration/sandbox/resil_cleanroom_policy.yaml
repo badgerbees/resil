@@ -1,7 +1,26 @@
-{
-  "deny": ["targets/*/oracle/**"],
-  "read": ["/agent/spec"],
-  "write": ["/agent/candidate"],
-  "network": "none",
-  "user": "65534:65534"
-}
+version: 1
+# OpenShell filesystem rules are allowlists. Keep the common parent and
+# targets/*/oracle out of both lists to deny read, list, and write.
+filesystem_policy:
+  include_workdir: false
+  read_only:
+    - /usr
+    - /etc
+    - /proc
+    - /dev/urandom
+    - /opt/resil-venv
+    - /lab/runner
+    - /lab/input
+    - /lab/targets/z80_slice/spec
+    - /lab/targets/arinc_429/spec
+    - /lab/targets/mil_std_1553b/spec
+  read_write:
+    - /tmp
+    - /dev/null
+    - /lab/candidate
+landlock:
+  compatibility: hard_requirement
+process:
+  run_as_user: "1000"
+  run_as_group: "1000"
+network_policies: {}

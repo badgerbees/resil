@@ -1,0 +1,26 @@
+name: resil-openshell
+services:
+  init:
+    image: quay.io/ai-openshell/gateway:0.1.12
+    user: "0"
+    command: ["generate-certs", "--output-dir", "/var/lib/resil-openshell/tls"]
+    volumes:
+      - /var/lib/resil-openshell:/var/lib/resil-openshell
+  gateway:
+    image: quay.io/ai-openshell/gateway:0.1.12
+    user: "0"
+    command: ["--bind-address", "0.0.0.0", "--port", "17688"]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:17688:17688"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/resil-openshell:/var/lib/resil-openshell
+      - ./gateway.toml:/etc/openshell/gateway.toml:ro
+    environment:
+      OPENSHELL_GATEWAY_CONFIG: /etc/openshell/gateway.toml
+      OPENSHELL_DB_URL: sqlite:/var/lib/resil-openshell/gateway.db?mode=rwc
+      XDG_DATA_HOME: /var/lib/resil-openshell
+      HOME: /var/lib/resil-openshell

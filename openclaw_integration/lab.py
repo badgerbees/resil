@@ -17,7 +17,7 @@ ROOT = Path(os.getenv("RESIL_REPO", HERE.parent)).resolve()
 STATE = Path(os.getenv("RESIL_LAB_STATE", HERE / ".state")).resolve()
 sys.path.insert(0, str(ROOT))
 
-from openclaw_integration import boundary, intake, memory  # noqa: E402
+from openclaw_integration import boundary, intake, memory, openshell  # noqa: E402
 from agents.proposer import candidate_source  # noqa: E402
 from agents.router import BudgetExceededError, CostLedger, OpenAITransport, Router  # noqa: E402
 from run_clone import _api_key, _append_win, _metrics, _rejected, _utc_now  # noqa: E402
@@ -133,7 +133,10 @@ def process_block(conn, job, block, ledger, output):
                     source, grade = None, _rejected(error)
                 else:
                     candidate = scratch / f"{block}.sv"
-                    candidate.write_text(source, encoding="utf-8")
+                    log = output / f"{block}-attempt-{len(row['attempts']) + 1}-openshell.log"
+                    row["openshell_build"] = openshell.build_candidate(
+                        ROOT, job["target"], block, source, candidate, log)
+                    save(conn, job)
                     grade = compare(conn, job, block, candidate, bundle)
                 score = grade.get("reward")
                 best = max((e["grade"]["reward"] for e in row["attempts"] if e["grade"]["reward"] is not None),
@@ -192,8 +195,8 @@ def worker(conn):
         output.mkdir(parents=True, exist_ok=True)
         ledger = CostLedger(ROOT / "logs/api-budget.sqlite3")
         try:
-            if not job.get("boundary"):
-                job["boundary"] = boundary.probe(ROOT, output, job["target"])
+            if job.get("boundary", {}).get("policy") != "NVIDIA OpenShell Landlock":
+                job["boundary"] = openshell.probe(ROOT, job["target"], output)
                 save(conn, job)
             memory.update(ROOT, STATE / "resil-memory")
             for block, row in job["blocks"].items():
@@ -222,8 +225,8 @@ def status(job):
     lines = [f"ReSil {job['target']} [{job['id']}] · {job['status']} · {job['mode']} · {cost}"]
     lines += [f"{name}  " + " | ".join(f"{gate}={value}" for gate, value in row["gates"].items())
               for name, row in job["blocks"].items()]
-    if job.get("boundary"):
-        lines.append("Oracle read/list blocked and audited")
+    if audit := job.get("boundary"):
+        lines.append(f"Oracle access blocked by {audit['policy']}")
     recalled = [name for name, row in job["blocks"].items() if row.get("memory")]
     if recalled:
         lines.append("Memory retrieved for " + ", ".join(recalled))
@@ -251,6 +254,8 @@ def digest(job, output):
         mapped = row.get("result", {}).get("gates", {}).get("synthesis", {})
         if mapped.get("status") == "pass":
             lines.extend(["", f"{block} · {mapped['luts']} LUT / {mapped['ffs']} FF"])
+        if build := row.get("openshell_build"):
+            lines.append(f"{block} · OpenShell sandbox {build['sandbox']} · Verilator exit {build['lint_exit']}")
         for note in row.get("memory", []):
             lines += ["", f"### {block}", "", note.strip()]
     report = "\n".join(lines) + "\n"
@@ -259,7 +264,12 @@ def digest(job, output):
     viewer.write_text("<!doctype html><meta charset=utf-8><title>ReSil Lab</title>"
                       "<style>body{max-width:75rem;margin:3rem auto;font:1rem system-ui}pre{white-space:pre-wrap}</style>"
                       f"<h1>ReSil Lab</h1><pre>{escape(report)}</pre>", encoding="utf-8")
-    return f"{status(job)}\n[Sign-off]({signoff.as_uri()}) · [Viewer]({viewer.as_uri()})"
+    links = [f"[Sign-off]({signoff.as_uri()})", f"[Viewer]({viewer.as_uri()})"]
+    for name, label in (("boundary.json", "Boundary audit"), ("openshell-probe.log", "OpenShell log")):
+        artifact = output / name
+        if artifact.is_file():
+            links.append(f"[{label}]({artifact.as_uri()})")
+    return f"{status(job)}\n" + " · ".join(links)
 
 
 def main():
@@ -272,6 +282,8 @@ def main():
         p = sub.add_parser(name)
         p.add_argument("id", nargs="?")
     sub.add_parser("worker")
+    probe = sub.add_parser("probe")
+    probe.add_argument("target", choices=TARGETS)
     ing = sub.add_parser("intake")
     ing.add_argument("target")
     ing.add_argument("--part")
@@ -279,6 +291,20 @@ def main():
     args = parser.parse_args()
     if args.command == "intake":
         print(intake.draft(STATE, args.target, args.part, args.file))
+        return
+    if args.command == "probe":
+        output = STATE / "runs" / f"probe-{uuid4().hex[:12]}"
+        output.mkdir(parents=True)
+        audit = openshell.probe(ROOT, args.target, output)
+        print(f"NVIDIA OpenShell sandbox {audit['sandbox']}")
+        for operation in ("list", "read", "write"):
+            evidence = audit[operation]
+            print(f"oracle {operation}: {evidence['message']} (errno {evidence['errno']})")
+        print("Public spec read and candidate write passed. Outbound network blocked.")
+        for line in (output / "openshell-probe.log").read_text(encoding="utf-8").splitlines():
+            if "CONFIG:LOADED" in line or "transparent_tcp_policy_denied" in line:
+                print(line)
+        print(f"Evidence {output}")
         return
     with closing(store()) as conn:
         if args.command == "worker":
