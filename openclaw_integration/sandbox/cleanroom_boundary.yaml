@@ -1,0 +1,22 @@
+# Reviewer-owned maximum privileges for the blind candidate sandbox.
+version: 1
+filesystem_policy:
+  include_workdir: false
+  read_only:
+    - /usr
+    - /etc
+    - /proc
+    - /dev/urandom
+    - /opt/resil-venv
+    - /lab/runner
+    - /lab/input
+    - /lab/targets/z80_slice/spec
+    - /lab/targets/arinc_429/spec
+    - /lab/targets/mil_std_1553b/spec
+  read_write: [/tmp, /dev/null, /lab/candidate]
+landlock:
+  compatibility: hard_requirement
+process:
+  run_as_user: "1000"
+  run_as_group: "1000"
+network_policies: {}

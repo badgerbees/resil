@@ -1,0 +1,26 @@
+version: 1
+filesystem_policy:
+  include_workdir: false
+  read_only: [/usr, /etc, /proc, /dev/urandom, /opt/resil-model, /lab/runner, /lab/input]
+  read_write: [/dev/null]
+landlock:
+  compatibility: hard_requirement
+process:
+  run_as_user: "1000"
+  run_as_group: "1000"
+network_policies:
+  # This executable exists only in the trusted broker image. The ordinary
+  # curl binary and Python launcher get no network permissions of their own.
+  resil_responses:
+    binaries:
+      - {path: /opt/resil-model/transport}
+    endpoints:
+      - host: api.openai.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        credential_binding:
+          provider: resil-openai
+        rules:
+          - allow: {method: POST, path: /v1/responses}
+          - allow: {method: POST, path: /v1/responses/input_tokens}

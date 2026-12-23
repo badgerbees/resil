@@ -38,6 +38,8 @@ export default {
   register(api) {
     const config = api.pluginConfig ?? {};
     const env = { ...process.env, PYTHONUTF8: "1" };
+    delete env.OPENAI_API_KEY;
+    delete env.RESIL_OPENAI_TOKEN;
     const repo = config.repo ?? env.RESIL_REPO;
     if (repo) env.RESIL_REPO = repo;
     const worker = join(repo ? join(repo, "openclaw_integration") : here, "lab.py");

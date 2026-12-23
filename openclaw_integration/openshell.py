@@ -14,24 +14,44 @@ CLIENT = SANDBOX.parent / ".state/openshell-client/openshell"
 GATEWAY = "resil-openshell-gateway-1"
 ENDPOINT = "http://127.0.0.1:17688"
 MARKER = "RESIL_OPENSHELL "
+CLIENT_IMAGE = "resil-openshell-client:0.1.12"
 
 
-def cli(*args, timeout=120):
+def cli(*args, timeout=120, secret=None):
     if not CLIENT.is_file():
         raise RuntimeError("Run sandbox/setup_openshell.ps1 to install NVIDIA OpenShell")
     before, separator, workload = list(args), [], []
     if "--" in before:
         split = before.index("--")
         before, separator, workload = before[:split], ["--"], before[split + 1:]
-    return subprocess.run(
-        ["docker", "run", "--rm", "--network", f"container:{GATEWAY}",
+    env_setup = 'IFS= read -r RESIL_OPENAI_TOKEN; export RESIL_OPENAI_TOKEN; ' if secret else ''
+    process = subprocess.run(
+        ["docker", "run", "--rm", *(["-i"] if secret else []), "--network", f"container:{GATEWAY}",
          "--mount", f"type=bind,source={CLIENT},target=/client/openshell,readonly",
-         "--mount", f"type=bind,source={POLICY},target=/client/policy.yaml,readonly",
-         "--entrypoint", "/bin/sh", "resil-openshell-client:0.1.12", "-ec",
-         'cp /client/openshell /tmp/openshell; chmod +x /tmp/openshell; exec /tmp/openshell "$@"',
+         "--mount", f"type=bind,source={SANDBOX},target=/policy,readonly",
+         "--entrypoint", "/bin/sh", CLIENT_IMAGE, "-ec",
+         env_setup + 'cp /client/openshell /tmp/openshell; chmod +x /tmp/openshell; exec /tmp/openshell "$@"',
          "openshell", *before, "--gateway-endpoint", ENDPOINT, "--color", "never", *separator, *workload],
-        capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, check=False,
+        input=(secret + "\n").encode("utf-8") if secret else None,
+        capture_output=True, timeout=timeout, check=False,
     )
+    return subprocess.CompletedProcess(process.args, process.returncode,
+                                       process.stdout.decode("utf-8", "replace"),
+                                       process.stderr.decode("utf-8", "replace"))
+
+
+def launch(name, image, policy, command, *, provider=None, timeout=120):
+    attachment = ["--provider", provider] if provider else []
+    return cli("sandbox", "create", "--name", name, "--from", image, "--no-tty",
+               "--no-auto-providers", "--timeout", "60", "--policy", f"/policy/{policy}",
+               *attachment, "--", *command, timeout=timeout)
+
+
+def result_from(process):
+    for line in process.stdout.splitlines():
+        if line.startswith(MARKER):
+            return json.loads(line.removeprefix(MARKER))
+    return {}
 
 
 def run(root, target, operation, block, audit_path, source=None):
@@ -55,6 +75,9 @@ def run(root, target, operation, block, audit_path, source=None):
         if operation == "probe":
             oracle.mkdir(parents=True)
             (oracle / f"{block}_oracle.sv").write_text("// synthetic boundary canary\n", encoding="utf-8")
+            secrets = stage / "secrets"
+            secrets.mkdir()
+            (secrets / ".env").write_text("synthetic must remain inaccessible\n", encoding="utf-8")
         runner = stage / "runner"
         runner.mkdir()
         shutil.copyfile(SANDBOX / "workload.py", runner / "workload.py")
@@ -74,13 +97,9 @@ def run(root, target, operation, block, audit_path, source=None):
         if build.returncode:
             raise RuntimeError(f"OpenShell workload image build failed: {build.stderr.strip()}")
         try:
-            status = cli("sandbox", "create", "--name", name, "--from", image, "--no-tty",
-                         "--no-auto-providers", "--timeout", "60", "--policy", "/client/policy.yaml", "--",
-                         "/opt/resil-venv/bin/python", "/lab/runner/workload.py", operation, target, block)
-            receipt = {}
-            for line in status.stdout.splitlines():
-                if line.startswith(MARKER):
-                    receipt = json.loads(line.removeprefix(MARKER))
+            status = launch(name, image, POLICY.name,
+                            ["/opt/resil-venv/bin/python", "/lab/runner/workload.py", operation, target, block])
+            receipt = result_from(status)
             run_log = status.stderr.strip()
             if not status.returncode and receipt:
                 if operation == "probe":
@@ -96,6 +115,9 @@ def run(root, target, operation, block, audit_path, source=None):
             if status.returncode or not receipt:
                 raise RuntimeError(f"OpenShell {operation} failed. See {audit_path}\n{run_log[-600:]}")
             receipt["sandbox"] = name
+            if operation == "probe":
+                from openclaw_integration.verify_policy import prove_effective
+                receipt["proof"] = prove_effective(name, audit_path.parent)
             return receipt
         finally:
             try:
@@ -120,4 +142,5 @@ def build_candidate(root, target, block, source, destination, log):
     if result.get("source") != source.replace("\r\n", "\n"):
         raise RuntimeError("OpenShell candidate handoff changed the proposed RTL")
     destination.write_text(result["source"], encoding="utf-8", newline="\n")
-    return {"sandbox": result["sandbox"], "lint_exit": result["sandbox_lint_exit"], "log": log.name}
+    return {"sandbox": result["sandbox"], "lint_exit": result["sandbox_lint_exit"],
+            "api_key": result["api_key"], "log": log.name}

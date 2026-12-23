@@ -23,4 +23,5 @@ landlock:
 process:
   run_as_user: "1000"
   run_as_group: "1000"
+# No binary gets an endpoint, including Verilator, Yosys, SBY, Python and curl.
 network_policies: {}

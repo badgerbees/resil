@@ -17,10 +17,10 @@ ROOT = Path(os.getenv("RESIL_REPO", HERE.parent)).resolve()
 STATE = Path(os.getenv("RESIL_LAB_STATE", HERE / ".state")).resolve()
 sys.path.insert(0, str(ROOT))
 
-from openclaw_integration import boundary, intake, memory, openshell  # noqa: E402
+from openclaw_integration import boundary, broker, intake, memory, openshell, verify_policy  # noqa: E402
 from agents.proposer import candidate_source  # noqa: E402
-from agents.router import BudgetExceededError, CostLedger, OpenAITransport, Router  # noqa: E402
-from run_clone import _api_key, _append_win, _metrics, _rejected, _utc_now  # noqa: E402
+from agents.router import BudgetExceededError, CostLedger, Router  # noqa: E402
+from run_clone import _append_win, _metrics, _rejected, _utc_now  # noqa: E402
 
 GATES = ("lint", "simulation", "coverage", "formal", "synthesis")
 TARGETS = {
@@ -100,7 +100,7 @@ def process_block(conn, job, block, ledger, output):
     if job["mode"] == "offline":
         grade = compare(conn, job, block)
     else:
-        router = Router(OpenAITransport(_api_key()), ledger, job["id"], block)
+        router = Router(broker.Transport(output), ledger, job["id"], block)
         static = public_prompt(job["target"], block, row["memory"])
         for event in row["attempts"]:
             router.proposals += 1
@@ -195,8 +195,12 @@ def worker(conn):
         output.mkdir(parents=True, exist_ok=True)
         ledger = CostLedger(ROOT / "logs/api-budget.sqlite3")
         try:
-            if job.get("boundary", {}).get("policy") != "NVIDIA OpenShell Landlock":
+            if not job.get("boundary", {}).get("proof"):
                 job["boundary"] = openshell.probe(ROOT, job["target"], output)
+                save(conn, job)
+            if job["mode"] == "live" and not job.get("broker_verified"):
+                broker.request("fence", {}, output / "broker-fence.json")
+                job["broker_verified"] = True
                 save(conn, job)
             memory.update(ROOT, STATE / "resil-memory")
             for block, row in job["blocks"].items():
@@ -265,7 +269,8 @@ def digest(job, output):
                       "<style>body{max-width:75rem;margin:3rem auto;font:1rem system-ui}pre{white-space:pre-wrap}</style>"
                       f"<h1>ReSil Lab</h1><pre>{escape(report)}</pre>", encoding="utf-8")
     links = [f"[Sign-off]({signoff.as_uri()})", f"[Viewer]({viewer.as_uri()})"]
-    for name, label in (("boundary.json", "Boundary audit"), ("openshell-probe.log", "OpenShell log")):
+    for name, label in (("boundary.json", "Boundary audit"), ("openshell-probe.log", "OpenShell log"),
+                        ("openshell-proof.json", "Policy proof"), ("broker-fence.log", "Broker audit")):
         artifact = output / name
         if artifact.is_file():
             links.append(f"[{label}]({artifact.as_uri()})")
@@ -282,6 +287,9 @@ def main():
         p = sub.add_parser(name)
         p.add_argument("id", nargs="?")
     sub.add_parser("worker")
+    prepare = sub.add_parser("prepare-broker")
+    prepare.add_argument("--refresh", action="store_true")
+    sub.add_parser("prove-policy")
     probe = sub.add_parser("probe")
     probe.add_argument("target", choices=TARGETS)
     ing = sub.add_parser("intake")
@@ -292,6 +300,13 @@ def main():
     if args.command == "intake":
         print(intake.draft(STATE, args.target, args.part, args.file))
         return
+    if args.command == "prepare-broker":
+        from run_clone import _api_key
+        print(broker.configure(_api_key, refresh=args.refresh))
+        return
+    if args.command == "prove-policy":
+        print(verify_policy.show(verify_policy.prove()))
+        return
     if args.command == "probe":
         output = STATE / "runs" / f"probe-{uuid4().hex[:12]}"
         output.mkdir(parents=True)
@@ -300,6 +315,9 @@ def main():
         for operation in ("list", "read", "write"):
             evidence = audit[operation]
             print(f"oracle {operation}: {evidence['message']} (errno {evidence['errno']})")
+        print(f"API key and provider handle: {audit['api_key']}")
+        print(f"Secret file: {audit['secret_file']['message']} (errno {audit['secret_file']['errno']})")
+        print(verify_policy.show(audit["proof"]))
         print("Public spec read and candidate write passed. Outbound network blocked.")
         for line in (output / "openshell-probe.log").read_text(encoding="utf-8").splitlines():
             if "CONFIG:LOADED" in line or "transparent_tcp_policy_denied" in line:

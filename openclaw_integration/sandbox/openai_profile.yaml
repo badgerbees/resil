@@ -1,0 +1,13 @@
+id: resil-openai
+display_name: ReSil OpenAI broker
+description: A static credential with an endpoint supplied by the broker's policy
+category: inference
+credentials:
+  - name: api_key
+    env_vars: [RESIL_OPENAI_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+discovery:
+  credentials: [api_key]
+endpoints: []
