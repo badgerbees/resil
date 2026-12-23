@@ -65,6 +65,12 @@ class SentryTracingTest(unittest.TestCase):
                     emit({"gates": {**states, "lint": "fail"}})
                 tracing.finish_run(agent, "fail", completion.cost_usd)
 
+            with tracing.agent("next-job", "z80_slice", "offline") as next_agent:
+                self.assertNotEqual(next_agent.trace_id, agent.trace_id)
+                tracing.finish_run(next_agent, "pass", 0.0)
+
+        transport.spans = [s for s in transport.spans
+                           if s["attributes"]["gen_ai.conversation.id"]["value"] == run]
         indexed = {s["attributes"]["sentry.op"]["value"]: s for s in transport.spans}
         agent, tool = indexed["gen_ai.invoke_agent"], indexed["gen_ai.execute_tool"]
         chats = [s for s in transport.spans if s["attributes"]["sentry.op"]["value"] == "gen_ai.chat"]

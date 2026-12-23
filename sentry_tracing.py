@@ -65,16 +65,20 @@ def agent(run_id, target, mode):
     token = _run.set((sentry_sdk, run_id, mode))
     timing_token = _last_model_end.set(0.0)
     try:
-        with _span(sentry_sdk, "invoke_agent", "resil", run_id, data={
-            "resil.target": target,
-            "resil.mode": mode,
-            "gen_ai.input.messages": _messages("user", f"Reconstruct and verify {target} ({mode})."),
-        }) as span:
-            try:
-                yield span
-            except BaseException as error:
-                failure(span, type(error).__name__)
-                raise
+        with sentry_sdk.new_scope() as scope:
+            # A standalone job starts a trace even if this process ran an earlier job.
+            if sentry_sdk.get_current_span() is None:
+                scope.set_new_propagation_context()
+            with _span(sentry_sdk, "invoke_agent", "resil", run_id, data={
+                "resil.target": target,
+                "resil.mode": mode,
+                "gen_ai.input.messages": _messages("user", f"Reconstruct and verify {target} ({mode})."),
+            }) as span:
+                try:
+                    yield span
+                except BaseException as error:
+                    failure(span, type(error).__name__)
+                    raise
     finally:
         _last_model_end.reset(timing_token)
         _run.reset(token)
