@@ -17,7 +17,7 @@ ROOT = Path(os.getenv("RESIL_REPO", HERE.parent)).resolve()
 STATE = Path(os.getenv("RESIL_LAB_STATE", HERE / ".state")).resolve()
 sys.path.insert(0, str(ROOT))
 
-from openclaw_integration import boundary, broker, intake, memory, openshell, verify_policy  # noqa: E402
+from openclaw_integration import boundary, broker, intake, memory, openshell, presentation, verify_policy  # noqa: E402
 from agents.proposer import candidate_source  # noqa: E402
 from agents.router import BudgetExceededError, CostLedger, Router  # noqa: E402
 from run_clone import _append_win, _metrics, _rejected, _utc_now  # noqa: E402
@@ -223,20 +223,7 @@ def worker(conn):
 
 
 def status(job):
-    cost = f"${job['spent']:.5f}"
-    if job.get("reserved"):
-        cost += f" settled + ${job['reserved']:.5f} reserved"
-    lines = [f"ReSil {job['target']} [{job['id']}] · {job['status']} · {job['mode']} · {cost}"]
-    lines += [f"{name}  " + " | ".join(f"{gate}={value}" for gate, value in row["gates"].items())
-              for name, row in job["blocks"].items()]
-    if audit := job.get("boundary"):
-        lines.append(f"Oracle access blocked by {audit['policy']}")
-    recalled = [name for name, row in job["blocks"].items() if row.get("memory")]
-    if recalled:
-        lines.append("Memory retrieved for " + ", ".join(recalled))
-    if job.get("reason"):
-        lines.append(job["reason"])
-    return "\n".join(lines)
+    return presentation.summary(job)
 
 
 def refresh_cost(job):
@@ -252,29 +239,51 @@ def refresh_cost(job):
 
 
 def digest(job, output):
-    from html import escape
-    lines = [f"# ReSil Lab run {job['id']}", "", status(job), "", "## Retrieved memory"]
+    headings = ["Block", *presentation.GATE_NAMES.values(), "FPGA resources"]
+    lines = [f"# ReSil Lab run {job['id']}", "", status(job), "", "## Verification by block", "",
+             "| " + " | ".join(headings) + " |", "| " + " | ".join(["---"] * len(headings)) + " |"]
+    notes = []
     for block, row in job["blocks"].items():
         mapped = row.get("result", {}).get("gates", {}).get("synthesis", {})
-        if mapped.get("status") == "pass":
-            lines.extend(["", f"{block} · {mapped['luts']} LUT / {mapped['ffs']} FF"])
+        footprint = f"{mapped['luts']} LUT / {mapped['ffs']} FF" if mapped.get("status") == "pass" else "—"
+        results = [row["gates"].get(gate, "pending") for gate in GATES]
+        lines.append("| " + " | ".join([f"`{block}`", *results, footprint]) + " |")
+        if not (row.get("openshell_build") or row.get("memory")):
+            continue
+        notes += ["", f"### {block}", ""]
         if build := row.get("openshell_build"):
-            lines.append(f"{block} · OpenShell sandbox {build['sandbox']} · Verilator exit {build['lint_exit']}")
+            notes += [f"OpenShell sandbox {build['sandbox']} · Verilator exit {build['lint_exit']}", ""]
         for note in row.get("memory", []):
-            lines += ["", f"### {block}", "", note.strip()]
+            notes += ["```text", note.strip(), "```", ""]
+    if notes:
+        lines += ["", "## Build evidence and retrieved notes", *notes]
     report = "\n".join(lines) + "\n"
+    output.mkdir(parents=True, exist_ok=True)
     signoff, viewer = output / "signoff.md", output / "viewer.html"
     signoff.write_text(report, encoding="utf-8")
-    viewer.write_text("<!doctype html><meta charset=utf-8><title>ReSil Lab</title>"
-                      "<style>body{max-width:75rem;margin:3rem auto;font:1rem system-ui}pre{white-space:pre-wrap}</style>"
-                      f"<h1>ReSil Lab</h1><pre>{escape(report)}</pre>", encoding="utf-8")
-    links = [f"[Sign-off]({signoff.as_uri()})", f"[Viewer]({viewer.as_uri()})"]
+    viewer.write_text(presentation.viewer(job), encoding="utf-8")
+    return status_with_artifacts(job, output)
+
+
+def status_with_artifacts(job, output):
+    text = status(job)
+    links = []
+    for name, label in (("viewer.html", "Open verification viewer"), ("signoff.md", "Sign-off report")):
+        artifact = output / name
+        if artifact.is_file():
+            links.append(f"[{label}]({artifact.as_uri()})")
+    if not links:
+        return text
+    audit_links = []
     for name, label in (("boundary.json", "Boundary audit"), ("openshell-probe.log", "OpenShell log"),
                         ("openshell-proof.json", "Policy proof"), ("broker-fence.log", "Broker audit")):
         artifact = output / name
         if artifact.is_file():
-            links.append(f"[{label}]({artifact.as_uri()})")
-    return f"{status(job)}\n" + " · ".join(links)
+            audit_links.append(f"[{label}]({artifact.as_uri()})")
+    text += "\n\n" + " · ".join(links)
+    if audit_links:
+        text += "\n\n**Audit evidence**  \n" + " · ".join(audit_links)
+    return text
 
 
 def main():
@@ -361,7 +370,10 @@ def main():
                     sleep(0.5)
             elif args.command == "status" or job["status"] in ("queued", "running", "needs_reference"):
                 refresh_cost(job)
-                print(status(job))
+                if job["status"] == "pass":
+                    print(status_with_artifacts(job, STATE / "runs" / job["id"]))
+                else:
+                    print(status(job))
             else:
                 print(digest(job, STATE / "runs" / job["id"]))
 
