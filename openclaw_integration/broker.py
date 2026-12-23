@@ -89,6 +89,8 @@ def request(endpoint, payload, evidence):
 class Transport:
     """ReSil's unchanged router calls the isolated provider through this interface."""
 
+    brokered = True
+
     def __init__(self, output):
         self.output = Path(output)
 

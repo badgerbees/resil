@@ -7,6 +7,8 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+import sentry_tracing
+
 
 NANOS_PER_USD = 1_000_000_000
 MAX_COST_PER_PROJECT_USD = 78
@@ -132,29 +134,40 @@ class Router:
                                              {"role": "user", "content": task}],
                    "max_output_tokens": max_output, "store": False, "service_tier": "default",
                    "prompt_cache_options": {"mode": "implicit", "ttl": "30m"}}
-        input_tokens = self.transport.count(request)
-        if type(input_tokens) is not int or not 0 <= input_tokens <= 272_000:
-            raise BudgetExceededError("Request falls outside the priced short-context envelope")
+        brokered = getattr(self.transport, "brokered", False)
+        with sentry_tracing.model_call(request, self.subblock, attempt=self.proposals,
+                                       token_count=True, brokered=brokered) as span:
+            input_tokens = self.transport.count(request)
+            if type(input_tokens) is not int or not 0 <= input_tokens <= 272_000:
+                raise BudgetExceededError("Request falls outside the priced short-context envelope")
+            if span is not None:
+                span.set_attribute("resil.estimated_input_tokens", input_tokens)
         price_in, price_out, price_read, price_write = RATES[model]
         cap = input_tokens * price_write + max_output * price_out
         call = self.ledger.reserve(self.run, self.subblock, model, cap)
         # Keep the reservation if transport or usage fails after submission.
-        response = self.transport.create(request)
-        usage = response.get("usage") or {}
-        details = usage.get("input_tokens_details") or {}
-        total, output = usage.get("input_tokens"), usage.get("output_tokens")
-        cached, written = details.get("cached_tokens", 0), details.get("cache_write_tokens", 0)
-        if (not all(type(value) is int and value >= 0 for value in (total, output, cached, written))
-                or cached + written > total or total > input_tokens or output > max_output
-                or response.get("service_tier", "default") != "default"
-                or (details.get("cache_write_tokens_details") or {}).get("ttl_12h_tokens", 0)):
-            raise ProviderError("Usage falls outside the reserved billing envelope")
-        cost = (total - cached - written) * price_in + cached * price_read + written * price_write + output * price_out
-        self.ledger.settle(call, cost)
-        if response.get("status") != "completed":
-            raise ProviderError("Model response did not complete")
-        text = "".join(content["text"] for item in response.get("output", []) if item.get("type") == "message"
-                       for content in item.get("content", []) if content.get("type") == "output_text")
-        if not text.strip():
-            raise ProviderError("Model produced no usable text")
-        return Completion(text, model, cost / NANOS_PER_USD)
+        with sentry_tracing.model_call(request, self.subblock, attempt=self.proposals, brokered=brokered) as span:
+            response = self.transport.create(request)
+            usage = response.get("usage") or {}
+            details = usage.get("input_tokens_details") or {}
+            total, output = usage.get("input_tokens"), usage.get("output_tokens")
+            cached, written = details.get("cached_tokens", 0), details.get("cache_write_tokens", 0)
+            if (not all(type(value) is int and value >= 0 for value in (total, output, cached, written))
+                    or cached + written > total or total > input_tokens or output > max_output
+                    or response.get("service_tier", "default") != "default"
+                    or (details.get("cache_write_tokens_details") or {}).get("ttl_12h_tokens", 0)):
+                raise ProviderError("Usage falls outside the reserved billing envelope")
+            cost = ((total - cached - written) * price_in + cached * price_read
+                    + written * price_write + output * price_out)
+            self.ledger.settle(call, cost)
+            text = ""
+            if response.get("status") == "completed":
+                text = "".join(content["text"] for item in response.get("output", []) if item.get("type") == "message"
+                               for content in item.get("content", []) if content.get("type") == "output_text")
+            sentry_tracing.model_result(span, response, input_tokens=total, output_tokens=output, cached=cached,
+                                        written=written, cost=cost / NANOS_PER_USD, text=text)
+            if response.get("status") != "completed":
+                raise ProviderError("Model response did not complete")
+            if not text.strip():
+                raise ProviderError("Model produced no usable text")
+            return Completion(text, model, cost / NANOS_PER_USD)

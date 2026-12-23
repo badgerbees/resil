@@ -18,6 +18,7 @@ STATE = Path(os.getenv("RESIL_LAB_STATE", HERE / ".state")).resolve()
 sys.path.insert(0, str(ROOT))
 
 from openclaw_integration import boundary, broker, intake, memory, openshell, verify_policy  # noqa: E402
+import sentry_tracing  # noqa: E402
 from agents.proposer import candidate_source  # noqa: E402
 from agents.router import BudgetExceededError, CostLedger, Router  # noqa: E402
 from run_clone import _append_win, _metrics, _rejected, _utc_now  # noqa: E402
@@ -88,7 +89,8 @@ def compare(conn, job, block, candidate=None, bundle=None):
                 job.setdefault("events", []).append({"block": block, "changes": changes})
             save(conn, job)
 
-    return boundary.grade(ROOT, HERE, job["target"], block, candidate, bundle, update)
+    return boundary.grade(ROOT, HERE, job["target"], block, candidate, bundle, update,
+                          attempt=len(row["attempts"]) + 1)
 
 
 def process_block(conn, job, block, ledger, output):
@@ -189,37 +191,43 @@ def worker(conn):
         job = next((entry for entry in reversed(read_jobs(conn)) if entry["status"] in ("queued", "running")), None)
         if job is None:
             return
-        job["status"] = "running"
-        save(conn, job)
-        output = STATE / "runs" / job["id"]
-        output.mkdir(parents=True, exist_ok=True)
-        ledger = CostLedger(ROOT / "logs/api-budget.sqlite3")
-        try:
-            if not job.get("boundary", {}).get("proof"):
-                job["boundary"] = openshell.probe(ROOT, job["target"], output)
-                save(conn, job)
-            if job["mode"] == "live" and not job.get("broker_verified"):
-                broker.request("fence", {}, output / "broker-fence.json")
-                job["broker_verified"] = True
-                save(conn, job)
-            memory.update(ROOT, STATE / "resil-memory")
-            for block, row in job["blocks"].items():
-                if row["status"] in ("pass", "fail"):
-                    continue
-                process_block(conn, job, block, ledger, output)
-            memory.update(ROOT, STATE / "resil-memory")
-            job["status"] = "pass" if all(row["status"] == "pass" for row in job["blocks"].values()) else "fail"
-        except BudgetExceededError as error:
-            job["status"] = "paused_budget"
-            job["reason"] = f"{error}. Operator approval is required to revisit the budget. The configured hard caps still apply."
-        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
-            job["status"] = "error"
-            job["reason"] = str(error)
-        finally:
-            job["spent"] = ledger.run_total(job["id"])
-            ledger.close()
+        with sentry_tracing.agent(job["id"], job["target"], job["mode"]) as span:
+            run_job(conn, job)
+            sentry_tracing.finish_run(span, job["status"], job["spent"])
+
+
+def run_job(conn, job):
+    job["status"] = "running"
+    save(conn, job)
+    output = STATE / "runs" / job["id"]
+    output.mkdir(parents=True, exist_ok=True)
+    ledger = CostLedger(ROOT / "logs/api-budget.sqlite3")
+    try:
+        if not job.get("boundary", {}).get("proof"):
+            job["boundary"] = openshell.probe(ROOT, job["target"], output)
             save(conn, job)
-        digest(job, output)
+        if job["mode"] == "live" and not job.get("broker_verified"):
+            broker.request("fence", {}, output / "broker-fence.json")
+            job["broker_verified"] = True
+            save(conn, job)
+        memory.update(ROOT, STATE / "resil-memory")
+        for block, row in job["blocks"].items():
+            if row["status"] in ("pass", "fail"):
+                continue
+            process_block(conn, job, block, ledger, output)
+        memory.update(ROOT, STATE / "resil-memory")
+        job["status"] = "pass" if all(row["status"] == "pass" for row in job["blocks"].values()) else "fail"
+    except BudgetExceededError as error:
+        job["status"] = "paused_budget"
+        job["reason"] = f"{error}. Operator approval is required to revisit the budget. The configured hard caps still apply."
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
+        job["status"] = "error"
+        job["reason"] = str(error)
+    finally:
+        job["spent"] = ledger.run_total(job["id"])
+        ledger.close()
+        save(conn, job)
+    digest(job, output)
 
 
 def status(job):

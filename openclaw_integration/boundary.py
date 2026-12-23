@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 from threading import Timer
 
+import sentry_tracing
+
 IMAGE = "resil:phase1"
 
 
@@ -17,10 +19,10 @@ def docker(mounts, args):
     return [*command, IMAGE, "python", *args]
 
 
-def collect(command, on_event):
+def collect(command, on_event, timeout=280):
     with subprocess.Popen(command, text=True, encoding="utf-8", stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as process:
-        timer = Timer(280, process.kill)
+        timer = Timer(timeout, process.kill)
         timer.start()
         result = None
         try:
@@ -75,6 +77,12 @@ def capture(root, here, target, block, output):
     output.write_text(json.dumps(bundle), encoding="utf-8")
 
 
-def grade(root, here, target, block, candidate, bundle, on_event):
+def grade(root, here, target, block, candidate, bundle, on_event=None, *, attempt=None):
     mode = "live" if candidate else "offline"
-    return invoke(root, here, target, block, mode, on_event, candidate, bundle)
+    with sentry_tracing.gate_spans(block, attempt) as trace:
+        def observe(event):
+            trace(event)
+            if on_event is not None:
+                on_event(event)
+
+        return invoke(root, here, target, block, mode, observe, candidate, bundle)

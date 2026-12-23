@@ -62,6 +62,35 @@ openshell logs --source sandbox NAME --gateway-endpoint http://127.0.0.1:17688 -
 openshell sandbox delete NAME --gateway-endpoint http://127.0.0.1:17688 --color never
 ```
 
+## Sentry Agent Tracing
+
+Install the host dependencies from the ReSil checkout. With Docker and the OpenShell
+gateway running and the OpenAI broker already configured, run:
+
+```powershell
+python -m pip install -r requirements.txt -r openclaw_integration/requirements.txt
+$env:SENTRY_DSN = Read-Host 'Sentry DSN'
+$env:SENTRY_ENVIRONMENT = 'resil-demo'
+$env:RESIL_LAB_STATE = Join-Path $env:TEMP ('resil-sentry-' + [guid]::NewGuid().ToString('N'))
+python -m openclaw_integration.lab run z80_slice live
+python -m openclaw_integration.lab worker
+python -m openclaw_integration.lab status
+```
+
+The worker flushes its spans before exit. In Sentry, select the project and
+`resil-demo` environment, then open the Agents Dashboard or AI Spans and
+look for `invoke_agent resil`. The ReSil run ID is the Sentry conversation ID.
+Use `offline` in place of `live` to see the agent and tool spans without making
+model calls. For OpenClaw chat runs, export the same Sentry variables in the host
+Gateway process before launching it. The existing lab state path in the Gateway
+plugin settings supplies the run state.
+
+Tracing is opt-in through `SENTRY_DSN`. With a DSN configured, Sentry receives the
+public prompt, repair context and generated model text. Oracle source, reference
+bundles, provider credentials and raw tool artifacts stay outside the trace.
+Candidate and verifier containers keep their existing network restrictions.
+[Sentry manual instrumentation](https://docs.sentry.io/platforms/python/agent-tracing/manual-instrumentation/)
+
 ## 90-second demo
 
 1. In an authorized Gateway chat, send `/resil run z80_slice live`. The reply carries the run ID. The same action works via `openclaw gateway call resil.run --params '{"target":"z80_slice","mode":"live"}'`.

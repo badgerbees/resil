@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import sentry_tracing
 from agents.planner import build_prefix
 from agents.proposer import candidate_source, repair_request
 from agents.reporter import write_signoff
@@ -35,10 +36,21 @@ class DockerBenchmark:
         self.formal_model = work / "reference.il"
         self.source = work / f"{BLOCK}.sv"
 
-    def _run(self, mounts, args):
+    def _run(self, mounts, args, *, attempt=None):
+        observed = attempt is not None and sentry_tracing.active()
+        if observed:
+            from openclaw_integration.boundary import collect
+
+            observer = ROOT / "openclaw_integration" / "observe.py"
+            mounts = [*mounts, (observer, "/workspace/resil_lab_observe.py")]
         paths = []
         for local, container in mounts:
             paths.extend(["--mount", f"type=bind,source={local},target={container},readonly"])
+        if observed:
+            command = [*self.command, *paths, self.image, "python", "-m", "resil_lab_observe",
+                       "mil_std_1553b", BLOCK, "clone"]
+            with sentry_tracing.gate_spans(BLOCK, attempt) as trace:
+                return collect(command, trace, timeout=240)
         command = [*self.command, *paths, self.image, "python", "-m", "env.legacy_env", *args,
                    "--fixture", RECOVERY]
         response = subprocess.run(command, text=True, encoding="utf-8", capture_output=True, timeout=240)
@@ -83,12 +95,12 @@ class DockerBenchmark:
             start += len(vectors)
         return samples
 
-    def evaluate(self, source):
+    def evaluate(self, source, attempt):
         self.source.write_text(source, encoding="utf-8")
         return self._run([*self._public_mounts(), (self.source, f"/candidate/{BLOCK}.sv"),
                           (self.reference, "/evidence/reference.json"), (self.formal_model, "/evidence/reference.il")],
                          ["--candidate", f"/candidate/{BLOCK}.sv", "--reference-trace", "/evidence/reference.json",
-                          "--formal-model", "/evidence/reference.il"])
+                          "--formal-model", "/evidence/reference.il"], attempt=attempt)
 
 
 class ScriptedTransport:
@@ -156,14 +168,21 @@ def _rejected(error):
 
 
 def run(args):
-    transport = ScriptedTransport() if args.demo else OpenAITransport(_api_key())
     run_id = _utc_now().strftime("%Y%m%dT%H%M%S%fZ")
+    mode = "scripted_demo" if args.demo else "live"
+    with sentry_tracing.agent(run_id, args.target, mode) as span:
+        result = _run_trial(args, run_id, mode)
+        sentry_tracing.finish_run(span, result["status"], result["cost_usd"])
+        return result
+
+
+def _run_trial(args, run_id, mode):
+    transport = ScriptedTransport() if args.demo else OpenAITransport(_api_key())
     destination = args.output / run_id
     destination.mkdir(parents=True)
     ledger = CostLedger(None if args.demo else ROOT / "logs" / "api-budget.sqlite3")
     history = destination / "winning_traces.jsonl" if args.demo else ROOT / "logs" / "winning_traces.jsonl"
     router = Router(transport, ledger, run_id, BLOCK)
-    mode = "scripted_demo" if args.demo else "live"
     summary = {"run_id": run_id, "mode": mode, "status": "error", "target": args.target, "subblock": BLOCK, "attempts": []}
     best_rank = (False, float("-inf"))
     previous_code = previous_result = None
@@ -184,7 +203,7 @@ def run(args):
                 except ValueError as error:
                     source, result = proposal.text, _rejected(error)
                 else:
-                    result = benchmark.evaluate(source)
+                    result = benchmark.evaluate(source, iteration + 1)
                 metrics = _metrics(result)
                 summary["attempts"].append({"iteration": iteration, "model": proposal.model,
                                             "status": result["status"], **metrics, "error_hash": result["error_hash"]})

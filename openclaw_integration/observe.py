@@ -4,13 +4,17 @@ import json
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import time
 
 
 GATES = ("lint", "simulation", "coverage", "formal", "synthesis")
 
 
 def emit(kind, value):
-    print(json.dumps({kind: value}), flush=True)
+    event = {kind: value}
+    if kind == "gates":
+        event["timestamp"] = time()
+    print(json.dumps(event), flush=True)
 
 
 def watch(function, *args, **kwargs):
@@ -40,10 +44,17 @@ def watch(function, *args, **kwargs):
 
 def execute(target, block, mode):
     if target == "mil_std_1553b":
-        from env import phase5
         if block == "manchester_codec":
-            from env.verifier import verify
-            return watch(verify, phase5.RTL / f"{block}.sv")
+            from env.verifier import TARGET, verify
+            if mode == "clone":
+                codec = Path("/candidate/manchester_codec.sv")
+                evidence = Path("/evidence")
+                replay = TARGET / "spec/manchester_codec/fixtures/reset_recovery.json"
+                return watch(verify, codec, extra_fixtures=(replay,),
+                             reference=json.loads((evidence / "reference.json").read_text(encoding="utf-8")),
+                             formal_model=(evidence / "reference.il").read_text(encoding="utf-8"))
+            return watch(verify, TARGET / "rtl" / f"{block}.sv")
+        from env import phase5
         if block == phase5.TOP:
             return {"gates": watch(phase5.verify_controller, None)}
         return {"gates": watch(phase5.verify_block, block)}

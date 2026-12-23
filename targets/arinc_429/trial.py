@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import sentry_tracing
 from agents.proposer import candidate_source, repair_request
 from agents.router import BudgetExceededError, CostLedger, MaxRetriesError, OpenAITransport, ProviderError, Router
 from run_clone import _api_key, _append_win
@@ -49,9 +50,14 @@ class IsolatedArinc:
         return [{"cycle": cycle, "input": vectors[cycle], "output": bundle["samples"][cycle]}
                 for cycle in sorted(set(first) | set(events))]
 
-    def grade(self, block, source):
+    def grade(self, block, source, attempt=None):
         path = self.work / f"{block}.sv"
         path.write_text(source, encoding="utf-8")
+        if sentry_tracing.active():
+            from openclaw_integration.boundary import grade
+
+            return grade(ROOT, ROOT / "openclaw_integration", "arinc_429", block,
+                         path, self.work / f"{block}.json", attempt=attempt)
         return self.execute(block, [(path, f"/candidate/{block}.sv"),
                                     (self.work / f"{block}.json", "/evidence/reference.json")],
                             ["--candidate", f"/candidate/{block}.sv", "--bundle", "/evidence/reference.json"])
@@ -69,9 +75,19 @@ def prompt(block, samples):
 
 
 def run(attempts, output):
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    with sentry_tracing.agent(run_id, CONTRACT["target"], "live") as span:
+        summary = _run_trial(attempts, output, run_id)
+        passed = set(summary["blocks"]) == set(BLOCKS) and all(
+            row["status"] == "pass" for row in summary["blocks"].values()
+        )
+        sentry_tracing.finish_run(span, "pass" if passed else "fail", summary["cost_usd"])
+        return summary
+
+
+def _run_trial(attempts, output, run_id):
     transport = OpenAITransport(_api_key())
     ledger = CostLedger(ROOT / "logs" / "api-budget.sqlite3")
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     output.mkdir(parents=True, exist_ok=True)
     summary = {"target": CONTRACT["target"], "run_id": run_id, "blocks": {}}
     try:
@@ -95,7 +111,7 @@ def run(attempts, output):
                                        "diagnostics": [str(error)]})
                         router.record_failure(completion.model, None)
                         continue
-                    result = backend.grade(block, source)
+                    result = backend.grade(block, source, iteration + 1)
                     (block_dir / f"attempt-{iteration}.sv").write_text(source, encoding="utf-8")
                     (block_dir / f"attempt-{iteration}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
                     events.append({"iteration": iteration, "model": completion.model, "status": result["status"],

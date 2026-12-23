@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import sentry_tracing
 from agents.proposer import candidate_source
 from agents.router import MAX_RETRIES_PER_SUBBLOCK, CostLedger, OpenAITransport, Router
 from run_clone import _api_key, _append_win, _metrics, _rejected, _utc_now
@@ -50,9 +51,14 @@ class TrustedZ80:
     def reference(self, block):
         return self.work / f"{block}.json"
 
-    def grade(self, block, source):
+    def grade(self, block, source, attempt=None):
         path = self.work / f"{block}.sv"
         path.write_text(source, encoding="utf-8")
+        if sentry_tracing.active():
+            from openclaw_integration.boundary import grade
+
+            return grade(ROOT, ROOT / "openclaw_integration", "z80_slice", block,
+                         path, self.reference(block), attempt=attempt)
         candidate = f"/candidate/{block}.sv"
         result = self.execute(block, [(path, candidate), (self.reference(block), "/evidence/reference.json")],
                               ["--candidate", candidate, "--bundle", "/evidence/reference.json"])
@@ -105,7 +111,7 @@ def reconstruct(backend, transport, ledger, run_id, block, attempts, output):
         except ValueError as error:
             source, grade = None, _rejected(error)
         else:
-            grade = backend.grade(block, source)
+            grade = backend.grade(block, source, iteration + 1)
             (output / f"attempt-{iteration}.sv").write_text(source, encoding="utf-8")
         (output / f"attempt-{iteration}.json").write_text(json.dumps(grade, indent=2))
         events.append({"status": grade["status"], "model": completion.model, "cost_usd": completion.cost_usd,
@@ -131,9 +137,19 @@ def reconstruct(backend, transport, ledger, run_id, block, attempts, output):
 
 
 def run(attempts, output):
+    run_id = _utc_now().strftime("%Y%m%dT%H%M%S%fZ")
+    with sentry_tracing.agent(run_id, "z80_slice", "live") as span:
+        summary = _run_trial(attempts, output, run_id)
+        passed = set(summary["blocks"]) == set(BLOCKS) and all(
+            row["status"] == "pass" for row in summary["blocks"].values()
+        )
+        sentry_tracing.finish_run(span, "pass" if passed else "fail", summary["cost_usd"])
+        return summary
+
+
+def _run_trial(attempts, output, run_id):
     transport = OpenAITransport(_api_key())
     ledger = CostLedger(ROOT / "logs" / "api-budget.sqlite3")
-    run_id = _utc_now().strftime("%Y%m%dT%H%M%S%fZ")
     summary = {"target": "z80_slice", "run_id": run_id, "blocks": {}}
     output.mkdir(parents=True, exist_ok=True)
     try:
