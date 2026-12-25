@@ -1,66 +1,67 @@
-# ReSil · Trace2Gate
+# ReSil
 
-ReSil helps rebuild the digital logic of older chips. Give it a public interface
-and a way to check the expected behavior. An AI model writes a candidate in
-SystemVerilog, and ReSil tests it in Docker. If a check fails, the model gets a
-short explanation it can use to try again.
+**ReSil helps hardware engineers design and verify replacements for chips that are no longer manufactured.** It uses AI to turn a chip's public specs into a digital circuit and runs independent checks on how that circuit behaves. Makers, students, and anyone curious about hardware can try it too.
 
-## Choose what to run
+[Watch the demo](https://youtu.be/tBNQItUu31U) · [Try it locally](#try-it-locally) · [See the FPGA results](#what-the-z80-run-produced)
 
-| Setup | What it adds | Install |
-| --- | --- | --- |
-| **Base ReSil** | Offline verification, scripted repair demo, and optional direct API reconstruction | [Quick start](#quick-start) |
-| **OpenShell** | Optional clean-room sandbox, policy proof, and credential broker for the lab CLI | [OpenShell setup](openclaw_integration/README.md#1-set-up-the-openshell-lab) |
-| **OpenClaw** | Optional chat and Gateway service for queuing and monitoring jobs in the OpenShell lab | [OpenClaw setup](openclaw_integration/README.md#2-add-openclaw-chat-optional) |
-| **Sentry** | Optional agent, model, and verification spans in direct runs or the OpenShell lab | [Sentry setup](#optional-sentry-agent-tracing) |
+## How it works
 
-## Quick start
+1. **Describe what the chip does.** A public specification defines the inputs and the outputs or behavior to expect.
+2. **Generate a circuit.** An AI model writes a candidate in SystemVerilog, a language for describing hardware.
+3. **Check and revise.** ReSil checks the code, simulates the circuit, measures test coverage, looks for disagreements with the reference, and checks whether the circuit can be built for an FPGA. When a check fails, the model receives a short report and can try again. The reference design and private test logs stay with the verifier.
 
-From the repository root, with Docker running in Linux-container mode:
+The output is a circuit design and a report engineers can inspect. In our Manchester codec benchmark, the first design matched **931 out of 931 simulation cycles**. Formal verification still found a case where the circuit disagreed with the reference. The repaired design passed all five checks.
+
+## Try it locally
+
+You need **Python 3.11 or later** and **Docker running in Linux-container mode**. Run these commands from the repository root.
 
 ```sh
 docker build -f docker/Dockerfile -t resil:phase1 .
 docker run --rm --network none resil:phase1
+python run_clone.py --target mil_std_1553b --demo
 ```
 
-The smoke test checks that the verification tools work. It needs no API key.
+The Docker smoke test checks the toolchain. The last command runs a scripted Manchester codec demo with saved candidates so you can see a failed attempt and a passing repair. Both run without an API key. The demo writes its results under `logs/runs/`.
 
-To see the repair loop for yourself, run this scripted demo with Python 3.11 or
-later. It uses no API calls and writes its results to `logs/runs/`.
+### Run a live Z80 reconstruction
 
-```sh
-python run_clone.py --demo
-```
-
-To let the model propose new logic, set `OPENAI_API_KEY` in the shell or in a
-local `.env` using [the example](.env.example), then run a live target:
+Set `OPENAI_API_KEY` in your shell or copy [`.env.example`](.env.example) to `.env` and fill in the key locally. Keep Docker running and use the image built above.
 
 ```sh
 python -m targets.z80_slice.trial --live --attempts 4
 ```
 
-## Verified targets
+This mode makes paid model requests to generate and revise the Z80 blocks. See the [Z80 guide](targets/z80_slice/README.md) to run the integration test on the generated circuits.
 
-| Target | Benchmark scope |
+## What the Z80 run produced
+
+The three rebuilt blocks ran an **11-instruction Z80 program in simulation** with the expected results. We mapped the design onto a **Lattice iCE40 FPGA**. These images show the generated circuit, where its logic fits on the FPGA, and how that logic is wired together.
+
+| Circuit schematic | FPGA placement | FPGA routing |
+| --- | --- | --- |
+| [![Schematic of the rebuilt Z80 execution slice](docs/images/01-circuit-schematic.png)](docs/images/01-circuit-schematic.png) | [![Logic cells placed on a Lattice iCE40 FPGA](docs/images/02-fpga-placement.png)](docs/images/02-fpga-placement.png) | [![Signal routes between logic cells on the FPGA](docs/images/03-fpga-routing.png)](docs/images/03-fpga-routing.png) |
+
+The demo covers a **Z80 execution slice** and its tested instructions. The FPGA images show the result of mapping that design.
+
+## Benchmarks
+
+| Target | What we checked |
 | --- | --- |
-| [Z80 execution slice](targets/z80_slice/README.md) | ALU, register bank, instruction decoder, and an instruction-sequence smoke test |
-| [ARINC 429](targets/arinc_429/README.md) | Digital transmitter and receiver with framing and parity |
-| [MIL-STD-1553B](targets/mil_std_1553b/README.md) | Scoped digital BC/RT transfer with four independently checked blocks |
+| [MIL-STD-1553B](targets/mil_std_1553b/README.md) | Manchester codec and a scoped digital controller |
+| [ARINC 429](targets/arinc_429/README.md) | Digital transmit and receive blocks, including framing and parity |
+| [Z80 execution slice](targets/z80_slice/README.md) | Arithmetic unit, register bank, instruction decoder, and how they work together |
 
-Each target page explains what was tested and how to reproduce the results.
+The recorded live benchmark costs total **$0.08729 in model API spend**, including the Manchester codec trial. [Benchmark sign-off](targets/z80_slice/signoff.md)
 
-## Optional Sentry Agent Tracing
+## Optional integrations
 
-Install the SDK on the **host** and set your Sentry project DSN in the shell.
-For example, in PowerShell:
+Base ReSil runs from the command line. These integrations add more ways to run or inspect it.
 
-```powershell
-python -m pip install -r requirements-sentry.txt
-$env:SENTRY_DSN = Read-Host 'Sentry DSN'
-$env:SENTRY_ENVIRONMENT = 'resil-demo'
-python -m targets.z80_slice.trial --live --attempts 4
-```
+| Integration | What it adds |
+| --- | --- |
+| [OpenClaw](openclaw_integration/README.md#2-add-openclaw-chat-optional) | Start runs and check their progress from chat, as shown in the video. |
+| [NVIDIA OpenShell](openclaw_integration/README.md#1-set-up-the-openshell-lab) | Run the lab worker in a sandbox and record evidence of the policy it enforces. |
+| [Sentry](openclaw_integration/README.md#sentry-agent-tracing) | Inspect model calls, token usage, cost, and verification steps in a trace. |
 
-Sentry records the prompts, model responses, token usage, cost, and test results.
-Leave `SENTRY_DSN` unset to keep tracing off. See the [lab tracing commands](openclaw_integration/README.md#sentry-agent-tracing)
-for brokered runs.
+ReSil uses **Python** and **Docker** to run the workflow, the **OpenAI API** to generate candidates, **Verilator** and **cocotb** for simulation, **SymbiYosys** and **Z3** for formal checks, and **Yosys** and **nextpnr** for FPGA synthesis, placement, and routing.
