@@ -96,7 +96,7 @@ def export(output, codec_run=None, codec_failure=None):
             "codec_run": _json(codec_run), "codec_failure": _json(codec_failure)}
     passed = all(result and all(result[gate]["status"] == "pass" for gate in GATES) for result in blocks.values())
     data["status"] = "pass" if passed else "incomplete"
-    overview = (TARGET / "tests" / "phase5_viewer.html").read_text(encoding="utf-8")
+    overview = (TARGET / "demo" / "controller_viewer.html").read_text(encoding="utf-8")
     payload = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
     (output / "viewer.html").write_text(overview.replace("__RESIL_EVIDENCE__", payload), encoding="utf-8")
 

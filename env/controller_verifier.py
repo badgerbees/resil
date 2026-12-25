@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from env.cex_slicer import slice_counterexample, slice_formal_vcd
 from env.legacy_env import verify
 from env.verifier import TARGET, _coverage, _lint, _run, _simulate, _synthesize
-from targets.mil_std_1553b.tests.phase5_cases import INTERFACES, replay
+from targets.mil_std_1553b.tests.controller_cases import INTERFACES, replay
 
 
 RTL = TARGET / "rtl"

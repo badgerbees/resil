@@ -1,10 +1,10 @@
 # OpenClaw ReSil Lab
 
-The optional ReSil lab runs jobs through an NVIDIA OpenShell sandbox. You can run it from a terminal or add OpenClaw for chat and background execution. Both entry points use ReSil's existing verifier and budget rules. For the base Docker workflow, see the [ReSil quick start](../README.md#quick-start).
+The optional ReSil lab runs jobs through an NVIDIA OpenShell sandbox. You can run it from a terminal or add OpenClaw for chat and background execution. Both entry points use ReSil's existing verifier and budget rules. For the base Docker workflow, see the [ReSil quick start](../README.md#try-it-locally).
 
 ## 1. Set up the OpenShell lab
 
-Use Python 3.11+, Docker Desktop in Linux-container mode on x86-64, and the `resil:phase1` image from the [base quick start](../README.md#quick-start).
+Use Python 3.11+, Docker Desktop in Linux-container mode on x86-64, and the `resil:phase1` image from the [base quick start](../README.md#try-it-locally).
 
 From the ReSil repository root in PowerShell:
 
@@ -22,7 +22,7 @@ python -m openclaw_integration.lab status
 
 The installer checksum-verifies OpenShell and its policy prover at version 0.1.12. The gateway listens locally on port 17688. It has access to the Docker socket. Candidate sandboxes have neither a Docker socket nor a host repository mount. [NVIDIA OpenShell container deployment](https://docs.nvidia.com/openshell/v0.1.12/how-it-works/gateways/container-deployment)
 
-For live jobs, first configure `OPENAI_API_KEY` on the host as described in the [base quick start](../README.md#quick-start), then run `python -m openclaw_integration.lab prepare-broker` once. Use `live` in place of `offline` when you queue the target. The broker attaches credentials only to the approved model request. The separate verifier runs with networking disabled.
+For live jobs, first configure `OPENAI_API_KEY` on the host as described in the [base quick start](../README.md#try-it-locally), then run `python -m openclaw_integration.lab prepare-broker` once. Use `live` in place of `offline` when you queue the target. The broker attaches credentials only to the approved model request. The separate verifier runs with networking disabled.
 
 ## 2. Add OpenClaw chat (optional)
 

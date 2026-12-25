@@ -4,7 +4,7 @@ The [port contract](spec/port_spec.md) covers three independent modules and an i
 
 ## Offline verification
 
-Run from the repository root in PowerShell with the existing Phase 1 image.
+Run from the repository root in PowerShell with the base ReSil image.
 
 ```powershell
 $dest = (New-Item -ItemType Directory -Force logs/runs/z80-slice/offline).FullName

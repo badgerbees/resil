@@ -23,7 +23,7 @@ The trusted standalone check verifies both reference and candidate in one tool c
 
 ```powershell
 python -m targets.arinc_429.trial --live --attempts 2
-python -m targets.arinc_429.signoff --mil logs/runs/phase5-controller --arinc logs/runs/arinc429-generalization --codec-run logs/runs/20261222T135030348647Z/run.json --live-run logs/runs/arinc429-generalization/live/live-run.json --output logs/runs/arinc429-generalization/signoff.md
+python -m targets.arinc_429.signoff --mil logs/runs/mil-std-1553b-controller --arinc logs/runs/arinc429-generalization --codec-run logs/runs/20261222T135030348647Z/run.json --live-run logs/runs/arinc429-generalization/live/live-run.json --output logs/runs/arinc429-generalization/signoff.md
 ```
 
 The live entry point reads the configured API key through the original ReSil configuration. It runs the oracle probe in a trusted offline container, sends selected public pin samples to the model, and checks proposed RTL in a separate offline container using only the sampled and compiled reference artifacts. Live candidates use pin-only equivalence. Any live failures are reported separately from the offline baseline. The comparison takes the preserved MIL-STD-1553B controller reports as inputs, so it works from this branch without importing changes to `main`’s existing target.

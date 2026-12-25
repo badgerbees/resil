@@ -45,7 +45,7 @@ class FixtureReplayTest(unittest.TestCase):
 
 
 class OfflineGateTest(unittest.TestCase):
-    def test_pass_candidate_completes_all_pr2_gates(self):
+    def test_pass_candidate_completes_offline_gates(self):
         result = verify(PASSING)
         self.assertEqual(result["status"], "pass", result)
         for gate in ("lint", "simulation", "coverage", "formal", "synthesis"):

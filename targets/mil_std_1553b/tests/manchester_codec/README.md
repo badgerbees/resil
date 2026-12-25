@@ -1,6 +1,6 @@
 # Offline codec verification
 
-Run the PR 2 suite from the repository root in PowerShell.
+Run the codec verification suite from the repository root in PowerShell.
 
 ```powershell
 docker run --rm --network none --env PYTHONDONTWRITEBYTECODE=1 --mount "type=bind,source=$($PWD.Path),target=/workspace,readonly" resil:phase1 python -m unittest discover -s targets/mil_std_1553b/tests/manchester_codec -v
@@ -21,7 +21,7 @@ These commands are for the trusted verifier, which compiles the private oracle i
 
 Additional directed passing fixtures can be supplied with `--fixture path/to/fixture.json`. Follow the sparse replay format in the public spec. The simulator runs all intervening clocks and checks the fixture expectations against the reference before grading the candidate. For a directed cocotb regression, use `codec_bench.py` as the driver, monitor, and scoreboard entry point.
 
-## Phase 3 reconstruction trial
+## Reconstruction trial
 
 From the repository root, run the scripted end-to-end trial or opt in to a live trial.
 
@@ -37,7 +37,7 @@ Each run exports its gate results, candidate iterations, and passing RTL under `
 
 The benchmark establishes agreement with the v1.0 protocol model for the tested cycles. Formal proof, physical FPGA timing, and chip-specific compatibility have distinct acceptance steps.
 
-## Phase 4 formal sign-off
+## Formal sign-off
 
 After simulation and coverage pass, SymbiYosys proves sequential equivalence on `tx_manch`, `rx_valid`, and `rx_bit` against the compiled v1.0 reference. It separately checks that reset clears the outputs and that receive-valid pulses last one clock. The proof assumes reset on the first sampled edge and leaves subsequent inputs unconstrained. The Z3 cover job uses a directed input sequence to witness all five named reachability goals within 101 solver steps. Both jobs must pass before Yosys mapping receives a verdict. The proof races Z3 k-induction and ABC PDR and records the winning engine. Reachable failing witnesses are sliced at the public miter pins before any result leaves the verifier.
 

@@ -4,7 +4,7 @@ The demo implements an addressed, single-data-word BC-to-RT transfer. The BC sen
 
 ## Interface and evidence
 
-- The four logical blocks are the Phase 4 Manchester codec, 20-bit framer and parity, host register file, and BC/RT control. The integrated transport has independent codec lanes for transmit and receive.
+- The four logical blocks are the Manchester codec, 20-bit framer and parity, host register file, and BC/RT control. The integrated transport has independent codec lanes for transmit and receive.
 - TX emits the two 72-clock sync halves and the encoded 17 payload/parity bits. RX consumes `rx_line` and a qualified digital `rx_sync_mid`/`rx_sync_data` sideband at 48 MHz. Sync recognition and analog validation belong outside this fixture boundary.
 - Frame values use bits 19:17 as a normalized sync token. `110` denotes command/status and `001` denotes data. These tokens select the sync waveform and are separate from the 17 Manchester payload/parity bits.
 - The timer uses the data-word parity midpoint and the returned status-sync midpoint. At 48 MHz the benchmark checks the 192–576-clock response window and a 672-clock minimum no-response wait. Receive and status assembly timers have separate local deadlines.
@@ -23,16 +23,16 @@ An addressed RT supports receive commands with direction bit 0, ordinary subaddr
 
 ## Reproduce the demo
 
-Run these commands from the repository root in PowerShell. The verifier and exporter run with Docker networking disabled. The visual image adds Graphviz to the existing Phase 1 image.
+Run these commands from the repository root in PowerShell. The verifier and exporter run with Docker networking disabled. The visual image adds Graphviz to the base ReSil image.
 
 ```powershell
 docker build -f docker/Dockerfile.visual -t resil:visual .
-$dest = (New-Item -ItemType Directory -Force 'logs/runs/phase5-controller').FullName
+$dest = (New-Item -ItemType Directory -Force 'logs/runs/mil-std-1553b-controller').FullName
 $source = "type=bind,source=$($PWD.Path),target=/workspace,readonly"
 $output = "type=bind,source=$dest,target=/output"
 $blocks = 'manchester_codec', 'word_framer_parity', 'csr_regfile', 'bc_rt_fsm', 'mil_std_1553b_top'
 foreach ($block in $blocks) {
-    docker run --rm --network none --env PYTHONDONTWRITEBYTECODE=1 --mount $source --mount $output resil:phase1 python -m env.phase5 --block $block --output "/output/$block.json"
+    docker run --rm --network none --env PYTHONDONTWRITEBYTECODE=1 --mount $source --mount $output resil:phase1 python -m env.controller_verifier --block $block --output "/output/$block.json"
     if ($LASTEXITCODE -ne 0) { throw "Verification failed for $block" }
 }
 docker run --rm --network none --mount $source --mount $output resil:visual python scripts/export_controller_demo.py /output

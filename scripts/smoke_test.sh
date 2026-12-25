@@ -127,4 +127,4 @@ yosys -Q -T -q -p '
 '
 test -s smoke.json
 
-echo 'ReSil Phase 1 smoke test passed.'
+echo 'ReSil toolchain smoke test passed.'

@@ -54,10 +54,10 @@ def execute(target, block, mode):
                              reference=json.loads((evidence / "reference.json").read_text(encoding="utf-8")),
                              formal_model=(evidence / "reference.il").read_text(encoding="utf-8"))
             return watch(verify, TARGET / "rtl" / f"{block}.sv")
-        from env import phase5
-        if block == phase5.TOP:
-            return {"gates": watch(phase5.verify_controller, None)}
-        return {"gates": watch(phase5.verify_block, block)}
+        from env import controller_verifier
+        if block == controller_verifier.TOP:
+            return {"gates": watch(controller_verifier.verify_controller, None)}
+        return {"gates": watch(controller_verifier.verify_block, block)}
 
     if target == "z80_slice":
         from targets.z80_slice import bench

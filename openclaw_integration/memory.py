@@ -7,7 +7,7 @@ import re
 SEEDS = (
     ("memory-packed-array", "z80_slice", "z80_regs", "targets/z80_slice/signoff.md",
      "Use an unpacked byte register array or flat vector. Yosys rejected a multidimensional packed declaration during formal elaboration. The replacement passed all five gates."),
-    ("memory-formal-rx", "mil_std_1553b", "manchester_codec", "targets/mil_std_1553b/tests/manchester_codec/test_pr4.py",
+    ("memory-formal-rx", "mil_std_1553b", "manchester_codec", "targets/mil_std_1553b/tests/manchester_codec/test_formal_verification.py",
      "Retain receive-sampling formal checks after a perfect scoreboard. The regression matched 931 simulation cycles before formal exposed the sampling error."),
 )
 
