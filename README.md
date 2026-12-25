@@ -2,7 +2,7 @@
 
 **ReSil helps hardware engineers design and verify replacements for chips that are no longer manufactured.** It uses AI to turn a chip's public specs into a digital circuit and runs independent checks on how that circuit behaves. Makers, students, and anyone curious about hardware can try it too.
 
-[Watch the demo](https://youtu.be/tBNQItUu31U) · [Try it locally](#try-it-locally) · [See the FPGA results](#what-the-z80-run-produced)
+[Try it locally](#try-it-locally) · [See the FPGA results](#what-the-z80-run-produced)
 
 ## How it works
 
